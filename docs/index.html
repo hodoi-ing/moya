@@ -1728,6 +1728,7 @@
       pkg_summary: '{total}개 중 {exists}개 존재 · {missing}개 없음 · {unknown}개 확인 못 함',
       pkg_sum_total: '총 {total}개',
       pkg_sum_exists: '존재 {n}',
+      pkg_sum_trap: '함정 의심 {n}',
       pkg_sum_missing: '없음 {n}',
       pkg_sum_unknown: '확인 못 함 {n}',
       pkg_sum_placeholder: '자리만 {n}',
@@ -1751,7 +1752,7 @@
       note2_b: 'moya는 이름이 실제로 존재하는지만 봅니다. 존재하는 패키지가 악성인지, 원래 쓰던 것과 같은 것인지는 판단하지 않습니다. 낯선 이름이 “존재함”으로 나와도 한 번은 저장소와 다운로드 수를 보세요.',
       note3_t: '오타는 “혹시 이거?”로만 알려 줍니다',
       note3_b: '없는 이름에만, 인기 패키지 목록에서 가장 가까운 이름을 제안합니다. 실제 패키지를 오타라고 부르지 않습니다. 제안은 질문이지 판정이 아닙니다.',
-      note4_t: '이름이 있다는 것과 안전하다는 것은 다릅니다',
+      note4_t: '함정 의심은 이유와 함께 보여 줍니다',
       note4_b: '최근에 올라왔거나, 저장소·홈페이지 없이 버전 하나뿐이거나, 설치할 때 자동으로 도는 스크립트가 있으면 “함정 의심”으로 표시합니다. 브라우저는 최초 배포일을 확인하지 못하는 경우가 있어서, 그 신호는 터미널의 moya install이 더 정확합니다.',
       foot_left: 'MIT 라이선스 · 터미널이 편하면 저장소에서 그대로 돌려 보세요',
       kind_hidden: '숨은 문자',
@@ -1816,7 +1817,7 @@
       c_danger: '{n}곳이 위험합니다 — 실행하기 전에 읽어 보세요',
       c_caution: '{n}곳을 먼저 확인하세요',
       c_clean: '위험한 모양은 없습니다',
-      c_meta: '{lines} · 위험 {n}곳',
+      c_meta: '{lines} · 찾은 것 {n}곳',
       c_names: '이름 {n}개를 다시 확인하세요',
       c_names_one: '이름 하나를 다시 확인하세요',
       c_kind_remote_pipe: '남의 스크립트를 그대로 실행',
@@ -1866,6 +1867,8 @@
       c_url_dead: '응답이 없습니다 ({reason}) — 그 주소로는 아무것도 되지 않습니다',
       c_url_unknown: '확인하지 못했습니다 ({reason})',
       trap_new: '{detail}일 전에 처음 올라옴',
+      trap_new_today: '오늘 처음 올라옴',
+      trap_new_one: '1일 전에 처음 올라옴',
       trap_sparse: '배포 버전이 하나뿐이고 저장소도 홈페이지도 없음',
       trap_hooks: '설치할 때 자동으로 도는 스크립트({detail})가 있음',
       trap_lookalike: '유명 패키지 이름을 흉내 냄({detail})',
@@ -1948,6 +1951,8 @@
       pkg_sum_total: '{total} names',
       pkg_sum_exists: '{n} exist',
       pkg_sum_exists_one: '{n} exists',
+      pkg_sum_trap: '{n} trap warnings',
+      pkg_sum_trap_one: '{n} trap warning',
       pkg_sum_missing: '{n} missing',
       pkg_sum_unknown: '{n} unchecked',
       pkg_sum_placeholder: '{n} placeholders',
@@ -1972,7 +1977,7 @@
       note2_b: 'moya only checks that a name actually exists. It cannot tell you whether a package that exists is malicious, or whether it is the one you meant. A strange name marked “exists” is still worth a look at its repository and download count.',
       note3_t: 'A typo is only ever a question',
       note3_b: 'Only a name that does not exist gets a “did you mean?” hint, taken from a short list of popular packages. A real package is never called a typo, and a hint is a question, not a verdict.',
-      note4_t: 'Existing is not the same as safe',
+      note4_t: 'A trap warning always comes with its reasons',
       note4_b: 'A name is marked “looks like a trap” when it was published very recently, has a single release with no repository or homepage, or runs a script during install. The browser cannot always see the first publish date; the terminal moya install is more accurate about that signal.',
       foot_left: 'MIT licensed · if you live in a terminal, run it from the repository',
       kind_hidden: 'Hidden characters',
@@ -2037,7 +2042,7 @@
       c_danger: '{n} dangerous part(s) — read them before you run it',
       c_caution: '{n} part(s) to read first',
       c_clean: 'no dangerous pattern',
-      c_meta: '{lines} · {n} risks',
+      c_meta: '{lines} · {n} found',
       c_names: '{n} names need another look',
       c_names_one: 'one name needs another look',
       c_kind_remote_pipe: 'Runs a script nobody read',
@@ -2087,6 +2092,8 @@
       c_url_dead: 'does not answer ({reason}) — nothing will come of that address',
       c_url_unknown: 'could not check ({reason})',
       trap_new: 'first published {detail} days ago',
+      trap_new_today: 'first published today',
+      trap_new_one: 'first published 1 day ago',
       trap_sparse: 'one release, no repository and no homepage',
       trap_hooks: 'runs a script during install ({detail})',
       trap_lookalike: 'copies a popular package name ({detail})',
@@ -2157,9 +2164,13 @@
     var dict = TEXT[state.lang] || TEXT.ko;
     var parts = [];
     for (var i = 0; i < list.length; i++) {
-      var key = 'trap_' + list[i].code;
+      var signal = list[i];
+      var key = 'trap_' + signal.code;
+      if (signal.code === 'new' && String(signal.detail) === '0') key = 'trap_new_today';
+      else if (signal.code === 'new' && String(signal.detail) === '1') key = 'trap_new_one';
+      if (dict[key] === undefined) key = 'trap_' + signal.code;
       if (dict[key] === undefined) continue;
-      parts.push(t(key, { detail: list[i].detail }));
+      parts.push(t(key, { detail: signal.detail }));
     }
     return parts.join(' · ');
   }
@@ -2439,6 +2450,7 @@
     }
 
     var pieces = [t('pkg_sum_total', { total: total }), unit('pkg_sum_exists', counts.exists)];
+    if (counts.trap) pieces.push(unit('pkg_sum_trap', counts.trap));
     if (counts.placeholder) pieces.push(unit('pkg_sum_placeholder', counts.placeholder));
     pieces.push(t('pkg_sum_missing', { n: counts.missing }));
     pieces.push(t('pkg_sum_unknown', { n: counts.unknown }));
@@ -3080,9 +3092,13 @@
     var tone;
     var headline;
     if (analysis.severity === 'danger') {
-      number = findings.length;
+      var dangerousCount = 0;
+      for (var d = 0; d < findings.length; d++) {
+        if (CMD_DANGER_KINDS.indexOf(findings[d].kind) > -1) dangerousCount += 1;
+      }
+      number = dangerousCount;
       tone = 'hit';
-      headline = t('c_danger', { n: findings.length });
+      headline = t('c_danger', { n: dangerousCount });
     } else if (analysis.severity === 'caution') {
       number = findings.length;
       tone = 'warn';

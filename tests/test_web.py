@@ -241,6 +241,12 @@ class CommandTabTests(unittest.TestCase):
         self.assertIn('data-state="trap"', text)
         self.assertIn("trapReasonText", text)
 
+    def test_the_trap_wording_and_counts_are_in_both_languages(self):
+        text = page()
+        for key in ("trap_new_today", "trap_new_one", "pkg_sum_trap"):
+            self.assertGreaterEqual(text.count(f"{key}:"), 2, key)
+        self.assertIn("trapReasonText", text)
+
     def test_the_browser_judges_traps_with_the_cli_rules(self):
         from moya.traps import INSTALL_HOOKS, LOOKALIKE_SUFFIXES, TRAP_MAX_AGE_DAYS
 

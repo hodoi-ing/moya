@@ -130,7 +130,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "cmd_url_dead": "does not answer ({reason}) — nothing will come of that address",
         "cmd_url_unknown": "could not check ({reason}) — not a problem",
         "cmd_pkg_missing_hint": "Hint: did you mean {names}?",
-        "cmd_summary": "{findings} risky part(s) · packages {packages} · addresses {urls} · {elapsed}s",
+        "cmd_summary": "{findings} to read · packages {packages} · addresses {urls} · {elapsed}s",
         "cmd_summary_note": " · {n} name(s) need another look",
         "cmd_name_title": "⚠️ The command itself looks ordinary, but {count} name(s) inside it need another look.",
         "cmd_summary_safe": "no dangerous pattern · packages {packages} · addresses {urls} · {elapsed}s",
@@ -173,6 +173,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "cmd_a_inline_code": "Ask the AI to put that code in a file you can read, then run the file.",
         "cmd_a_truncated": "Check it in pieces — long pasted lines usually hide something at the end.",
         "trap_new": "first published {detail} days ago",
+        "trap_new_today": "first published today",
+        "trap_new_one": "first published 1 day ago",
         "trap_sparse": "one release, no repository and no homepage",
         "trap_hooks": "runs a script during install ({detail})",
         "trap_lookalike": "copies a popular package name ({detail})",
@@ -329,7 +331,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "cmd_url_dead": "응답이 없습니다 ({reason}) — 그 주소로는 아무것도 되지 않습니다",
         "cmd_url_unknown": "확인하지 못했습니다 ({reason}) — 문제는 아닙니다",
         "cmd_pkg_missing_hint": "혹시 {names} 오타 아니에요?",
-        "cmd_summary": "위험 {findings}곳 · 패키지 {packages} · 주소 {urls} · {elapsed}초",
+        "cmd_summary": "확인할 곳 {findings} · 패키지 {packages} · 주소 {urls} · {elapsed}초",
         "cmd_summary_note": " · 이름 {n}개 다시 확인",
         "cmd_name_title": "⚠️ 명령 자체는 평범해 보이지만, 안에 나온 이름 {count}개를 다시 확인하세요.",
         "cmd_summary_safe": "위험한 모양 없음 · 패키지 {packages} · 주소 {urls} · {elapsed}초",
@@ -372,6 +374,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "cmd_a_inline_code": "그 코드를 읽을 수 있는 파일로 만들어 달라고 하고, 파일을 확인한 뒤 실행하세요.",
         "cmd_a_truncated": "길게 붙은 명령은 나눠서 확인하세요. 끝부분에 뭔가 숨겨져 있는 경우가 많습니다.",
         "trap_new": "{detail}일 전에 처음 올라옴",
+        "trap_new_today": "오늘 처음 올라옴",
+        "trap_new_one": "1일 전에 처음 올라옴",
         "trap_sparse": "배포 버전이 하나뿐이고 저장소도 홈페이지도 없음",
         "trap_hooks": "설치할 때 자동으로 도는 스크립트({detail})가 있음",
         "trap_lookalike": "유명 패키지 이름을 흉내 냄({detail})",
@@ -466,6 +470,12 @@ def trap_message(lang: str, signal) -> str:
 
     code = getattr(signal, "code", "")
     detail = getattr(signal, "detail", "") or ""
+    if code == "new":
+        # "first published 0 days ago" is not a sentence anyone writes.
+        if detail == "0":
+            return text(lang, "trap_new_today")
+        if detail == "1":
+            return text(lang, "trap_new_one")
     return text(lang, f"trap_{code}", detail=detail)
 
 

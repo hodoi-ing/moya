@@ -133,6 +133,35 @@ class LookalikeTests(unittest.TestCase):
         self.assertNotIn("lookalike", verdict.codes)
 
 
+class ReasonTextTests(unittest.TestCase):
+    """The reason a reader sees says "today", not "0 days ago"."""
+
+    def test_a_zero_day_old_package_says_today(self):
+        from moya.messages import trap_message
+        from moya.traps import TrapSignal
+
+        signal = TrapSignal("new", "0")
+        self.assertEqual(trap_message("en", signal), "first published today")
+        self.assertEqual(trap_message("ko", signal), "오늘 처음 올라옴")
+
+    def test_one_day_and_many_days_read_correctly(self):
+        from moya.messages import trap_message
+        from moya.traps import TrapSignal
+
+        self.assertEqual(trap_message("en", TrapSignal("new", "1")), "first published 1 day ago")
+        self.assertEqual(trap_message("en", TrapSignal("new", "9")), "first published 9 days ago")
+        self.assertEqual(trap_message("ko", TrapSignal("new", "9")), "9일 전에 처음 올라옴")
+
+    def test_every_signal_has_a_message_in_both_languages(self):
+        from moya.messages import trap_message
+        from moya.traps import TrapSignal
+
+        for code, detail in (("sparse", ""), ("hooks", "postinstall"), ("lookalike", "-ai"), ("placeholder", "0.0.1-security"), ("deprecated", "")):
+            for lang in ("en", "ko"):
+                message = trap_message(lang, TrapSignal(code, detail))
+                self.assertTrue(message and not message.startswith("trap_"), f"{code}/{lang}: {message}")
+
+
 class PackageMetaTests(unittest.TestCase):
     def test_round_trip_through_the_cache_form(self):
         meta = PackageMeta(created_days=12, releases=3, has_repo=True, has_homepage=False, hooks=("install",), latest="0.1.0", description="d")
