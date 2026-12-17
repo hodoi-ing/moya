@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moya-check"
-version = "0.1.0"
-description = "모야 (moya) — catch AI-hallucinated packages, fake GitHub Actions and dead links before they land in your repo."
+version = "0.2.0"
+description = "모야 (moya) — catch AI-hallucinated packages, images and links, and prompt-injection traps, before they land in your repo."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -17,6 +17,10 @@ keywords = [
   "dependencies",
   "supply-chain",
   "github-actions",
+  "docker",
+  "mcp",
+  "security",
+  "prompt-injection",
   "cli",
   "beginner-friendly",
 ]
@@ -51,3 +55,9 @@ packages = ["moya"]
 # The fixtures are intentionally full of fake package names; they are used by
 # the test suite and must not make `moya` report this repository as broken.
 exclude = ["tests/fixtures"]
+# README.md shows what a broken CDN tag looks like. Those two addresses are
+# deliberately fake examples, so the self-scan (and `--check-urls`) stays honest.
+ignore = [
+  "url:https://cdn.jsdelivr.net/npm/invented-ui-kit@1/ui.css",
+  "url:https://cdn.jsdelivr.net/npm/invented-ui-kit@1/dist/ui.js",
+]

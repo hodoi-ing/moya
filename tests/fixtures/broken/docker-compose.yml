@@ -1,0 +1,9 @@
+services:
+  web:
+    image: nginx:1.25
+  invented:
+    image: invented-moya-compose-image:1.0
+  from-env:
+    image: ${COMPOSE_IMAGE}
+  built-here:
+    build: .

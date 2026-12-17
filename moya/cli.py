@@ -22,24 +22,37 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 
 from . import __version__
-from .messages import LANGUAGES, advice_message, kind_message, text
+from . import agentfiles
+from . import cdn
+from . import mcp as mcp_server
+from . import similar
+from .containers import scan_containers
+from .messages import (
+    LANGUAGES,
+    advice_message,
+    kind_message,
+    risk_advice as _risk_advice,
+    risk_message as _risk_message,
+    suggestion_message,
+    text,
+)
+from .prompts import RiskFinding, inspect_text, render_prompt, scan_prompts
 from .registries import RegistryClient, RegistryResult
 from .scanners import (
     Target,
-    doc_command_targets,
     first_party_names,
     iter_files,
     js_import_targets,
     load_config,
     python_import_targets,
-    read_text,
     scan_docs,
     scan_manifests,
     scan_urls,
     scan_workflows,
 )
 
-SCAN_KINDS = ("manifests", "imports", "docs", "workflows", "urls")
+SCAN_KINDS = ("manifests", "imports", "docs", "workflows", "docker", "cdn", "prompts", "urls")
+DEFAULT_KINDS = ("manifests", "imports", "docs", "workflows", "docker", "cdn", "prompts")
 FORMATS = ("text", "json", "github")
 
 
@@ -70,18 +83,54 @@ class Finding:
             return "github"
         if target.ecosystem == "url":
             return "url"
+        if target.ecosystem == "cdn":
+            return "cdn"
+        if target.ecosystem == "docker":
+            return self.result.kind or "docker-image"
         return f"{target.ecosystem}-{target.kind}"
 
     def values(self) -> dict:
         reason = self.result.reason or "unknown reason"
-        return {"name": self.target.name, "path": self.target.path, "reason": reason}
+        return {
+            "name": self.target.name,
+            "path": self.target.path,
+            "reason": reason,
+            "tag": self.target.tag or "latest",
+        }
+
+    @property
+    def suggestion(self) -> list[str]:
+        """Popular names this missing name is probably a typo of."""
+
+        if self.status != "missing":
+            return []
+        ecosystem = self.target.ecosystem
+        if ecosystem in ("npm", "pypi"):
+            return similar.suggest(self.target.name, ecosystem)
+        if ecosystem == "cdn":
+            package = cdn.cdn_package(self.target.name)
+            if package:
+                return similar.suggest(package[1], package[0])
+        return []
 
     def message(self, lang: str) -> str:
         suffix = text(lang, "aliases", origin=self.target.origin) if self.target.origin else ""
         return kind_message(lang, self.kind_key, **self.values()) + suffix
 
+    def hint(self, lang: str) -> str:
+        names = self.suggestion
+        return suggestion_message(lang, names) if names else ""
+
     def advice(self, lang: str) -> str:
         return advice_message(lang, self.kind_key, **self.values())
+
+
+def risk_message(lang: str, risk: RiskFinding) -> str:
+    return _risk_message(lang, risk.kind, risk.detail, risk.path)
+
+
+def risk_advice(lang: str, risk: RiskFinding) -> str:
+    return _risk_advice(lang, risk.kind, risk.detail, risk.path)
 
 
 @dataclass
@@ -94,6 +143,7 @@ class Report:
     missing: list[Finding] = field(default_factory=list)
     dead: list[Finding] = field(default_factory=list)
     unknown: list[Finding] = field(default_factory=list)
+    risks: list[RiskFinding] = field(default_factory=list)
     ignored: int = 0
     scanned_nothing: bool = False
     strict: bool = False
@@ -104,7 +154,7 @@ class Report:
 
     @property
     def failed(self) -> bool:
-        if self.problems:
+        if self.problems or self.risks:
             return True
         return self.strict and bool(self.unknown)
 
@@ -128,7 +178,7 @@ def _ignored(target: Target, patterns: tuple[str, ...]) -> bool:
     return False
 
 
-def _check_one(client: RegistryClient, ecosystem: str, name: str) -> RegistryResult:
+def _check_one(client: RegistryClient, ecosystem: str, name: str, tag: str = "") -> RegistryResult:
     if ecosystem == "npm":
         return client.npm(name)
     if ecosystem == "pypi":
@@ -136,6 +186,10 @@ def _check_one(client: RegistryClient, ecosystem: str, name: str) -> RegistryRes
     if ecosystem == "github":
         return client.github_repo(name)
     if ecosystem == "url":
+        return client.url(name)
+    if ecosystem == "docker":
+        return client.docker(name, tag)
+    if ecosystem == "cdn":
         return client.url(name)
     raise ValueError(f"unknown ecosystem: {ecosystem}")
 
@@ -157,15 +211,22 @@ def collect_targets(
         targets += scan_docs(root, files)
     if "workflows" in kinds:
         targets += scan_workflows(root, files)
+    if "docker" in kinds:
+        targets += scan_containers(root, files)
+    if "cdn" in kinds:
+        targets += cdn.scan_cdn(root, files)
     if "urls" in kinds:
         targets += scan_urls(root, files)
     return targets
+
+def _target_key(target: Target) -> tuple[str, str, str]:
+    return (target.ecosystem, target.name, target.tag)
 
 
 def scan(
     root: str,
     *,
-    kinds: tuple[str, ...] = ("manifests", "imports", "docs", "workflows"),
+    kinds: tuple[str, ...] = DEFAULT_KINDS,
     excludes: tuple[str, ...] = (),
     ignores: tuple[str, ...] = (),
     lang: str = "en",
@@ -181,19 +242,19 @@ def scan(
     targets = collect_targets(root, files, kinds, excludes)
     targets = [target for target in targets if not _ignored(target, ignores)]
 
-    groups: dict[tuple[str, str], list[Target]] = {}
+    groups: dict[tuple[str, str, str], list[Target]] = {}
     for target in targets:
-        groups.setdefault((target.ecosystem, target.name), []).append(target)
+        groups.setdefault(_target_key(target), []).append(target)
 
     client = client or RegistryClient()
-    results: dict[tuple[str, str], RegistryResult] = {}
+    results: dict[tuple[str, str, str], RegistryResult] = {}
     if groups:
         workers = max(1, min(jobs, len(groups)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {
-                pool.submit(_check_one, client, ecosystem, name): (ecosystem, name)
-                for (ecosystem, name) in groups
-            }
+            futures = {}
+            for key in groups:
+                ecosystem, name, tag = key
+                futures[pool.submit(_check_one, client, ecosystem, name, tag)] = key
             for future, key in futures.items():
                 results[key] = future.result()
 
@@ -223,7 +284,88 @@ def scan(
     report.missing.sort(key=order)
     report.dead.sort(key=order)
     report.unknown.sort(key=order)
+    if "prompts" in kinds:
+        report.risks = scan_prompts(root, files)
     return report
+
+
+def _prepare(root: str) -> dict:
+    """Shared settings: config file first, command line on top."""
+
+    config = load_config(root)
+    excludes = config.get("exclude") or config.get("excludes") or []
+    ignores = config.get("ignore") or []
+    if isinstance(excludes, str):
+        excludes = [excludes]
+    if isinstance(ignores, str):
+        ignores = [ignores]
+    return {
+        "config": config,
+        "lang": config.get("lang") or "en",
+        "check_urls": bool(config.get("check_urls") or config.get("check-urls")),
+        "excludes": tuple(str(item) for item in excludes),
+        "ignores": tuple(str(item) for item in ignores),
+        "timeout": float(config.get("timeout") or 10),
+        "jobs": int(config.get("jobs") or 8),
+        "strict": bool(config.get("strict") or False),
+    }
+
+
+def run_check(
+    path: str = ".",
+    *,
+    lang: str | None = None,
+    only: str | None = None,
+    check_urls: bool | None = None,
+    excludes: tuple[str, ...] = (),
+    ignores: tuple[str, ...] = (),
+    jobs: int | None = None,
+    strict: bool | None = None,
+    timeout: float | None = None,
+    token: str | None = None,
+    client: RegistryClient | None = None,
+) -> Report:
+    """Scan a folder exactly the way the command line would."""
+
+    root = os.path.abspath(path or ".")
+    if not os.path.isdir(root):
+        raise FileNotFoundError(f"no such folder: {path}")
+    settings = _prepare(root)
+
+    chosen_lang = lang or settings["lang"]
+    if chosen_lang not in LANGUAGES:
+        chosen_lang = "en"
+    urls = settings["check_urls"] if check_urls is None else check_urls
+    kinds = _only_kinds(only, bool(urls))
+    github_token = token or os.environ.get("MOYA_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    active_client = client or RegistryClient(
+        timeout=timeout if timeout is not None else settings["timeout"],
+        github_token=github_token,
+    )
+    return scan(
+        root,
+        kinds=kinds,
+        excludes=settings["excludes"] + tuple(excludes),
+        ignores=settings["ignores"] + tuple(ignores),
+        lang=chosen_lang,
+        jobs=max(1, jobs if jobs is not None else settings["jobs"]),
+        strict=settings["strict"] if strict is None else strict,
+        client=active_client,
+    )
+
+
+def tool_runner(
+    path: str = ".",
+    lang: str = "en",
+    only: str | None = None,
+    check_urls: bool = False,
+    *,
+    client: RegistryClient | None = None,
+) -> tuple[int, str]:
+    """The ``moya_check`` / ``moya_scan`` MCP tools: (exit code, report text)."""
+
+    report = run_check(path, lang=lang, only=only, check_urls=check_urls, client=client)
+    return (1 if report.failed else 0), render_text(report)
 
 
 # ---------------------------------------------------------------------------
@@ -285,8 +427,9 @@ def render_text(report: Report, *, quiet: bool = False) -> str:
     lines.append(scope)
     lines.append("")
 
-    if report.scanned_nothing:
+    if report.scanned_nothing and not report.risks:
         lines.append(text(lang, "nothing"))
+        lines.append(text(lang, "clean_body"))
         lines.append("")
         lines.append(_summary_line(report))
         return "\n".join(lines)
@@ -299,8 +442,19 @@ def render_text(report: Report, *, quiet: bool = False) -> str:
         for finding in findings:
             index += 1
             lines.extend(_paragraph(f"  {index}) ", finding.message(lang), lang))
+            hint = finding.hint(lang)
+            if hint:
+                lines.extend(_paragraph("     ↳ ", hint, lang))
             lines.extend(_wrap("     ", text(lang, "where"), finding.target.location, lang))
             lines.extend(_wrap("     ", text(lang, "next"), finding.advice(lang), lang))
+        lines.append("")
+
+    if report.risks:
+        lines.append(text(lang, "status_risk"))
+        for position, risk in enumerate(report.risks, start=1):
+            lines.extend(_paragraph(f"  {position}) ", risk_message(lang, risk), lang))
+            lines.extend(_wrap("     ", text(lang, "where"), risk.location, lang))
+            lines.extend(_wrap("     ", text(lang, "next"), risk_advice(lang, risk), lang))
         lines.append("")
 
     if report.unknown:
@@ -310,12 +464,14 @@ def render_text(report: Report, *, quiet: bool = False) -> str:
             lines.append(f"  · {finding.target.name} ({finding.target.location})")
         lines.append("")
 
-    if not report.problems:
+    if not report.problems and not report.risks:
         lines.append(text(lang, "clean_title"))
         lines.append(text(lang, "clean_body"))
         lines.append("")
 
     lines.append(_summary_line(report))
+    if report.problems and report.risks:
+        lines.append(text(lang, "summary_risks", risks=len(report.risks)))
     if report.problems:
         lines.append(text(lang, "footer_fix"))
     if report.unknown:
@@ -336,6 +492,8 @@ def _summary_line(report: Report) -> str:
             checked=report.checked,
             elapsed=elapsed,
         )
+    if report.risks:
+        return text(lang, "summary_risks", risks=len(report.risks))
     return "✅ " + text(
         lang,
         "summary_clean",
@@ -353,14 +511,29 @@ def report_payload(report: Report) -> dict:
             "status": finding.status,
             "ecosystem": finding.target.ecosystem,
             "name": finding.target.name,
+            "tag": finding.target.tag,
             "kind": finding.target.kind,
             "path": finding.target.path,
             "line": finding.target.line,
             "origin": finding.target.origin,
             "message": finding.message(lang),
+            "hint": finding.hint(lang),
+            "suggestion": finding.suggestion,
             "advice": finding.advice(lang),
             "http_status": finding.result.status,
             "reason": finding.result.reason,
+        }
+
+    def risk_entry(risk: RiskFinding) -> dict:
+        return {
+            "status": "risk",
+            "kind": risk.kind,
+            "path": risk.path,
+            "line": risk.line,
+            "detail": risk.detail,
+            "snippet": risk.snippet,
+            "message": risk_message(lang, risk),
+            "advice": risk_advice(lang, risk),
         }
 
     return {
@@ -375,10 +548,12 @@ def report_payload(report: Report) -> dict:
             "problems": len(report.problems),
             "missing": len(report.missing),
             "dead_links": len(report.dead),
+            "risks": len(report.risks),
             "unknown": len(report.unknown),
             "elapsed_seconds": round(report.elapsed, 2),
         },
         "problems": [entry(finding) for finding in report.problems],
+        "risks": [risk_entry(risk) for risk in report.risks],
         "unknown": [entry(finding) for finding in report.unknown],
     }
 
@@ -395,17 +570,29 @@ def render_github(report: Report) -> str:
     for finding in report.problems:
         level = "error" if finding.status == "missing" else "warning"
         title = "moya: not found" if finding.status == "missing" else "moya: dead link"
-        message = f"{finding.message(lang)} → {finding.advice(lang)}"
+        hint = finding.hint(lang)
+        detail = finding.message(lang)
+        if hint:
+            detail = f"{detail} ({hint})"
+        detail = f"{detail} → {finding.advice(lang)}"
         lines.append(
             f"::{level} file={_gh_escape(finding.target.path)},"
             f"line={finding.target.line or 1},"
-            f"title={_gh_escape(title)}::{_gh_escape(message)}"
+            f"title={_gh_escape(title)}::{_gh_escape(detail)}"
         )
     for finding in report.unknown:
         lines.append(
             f"::notice file={_gh_escape(finding.target.path)},"
             f"line={finding.target.line or 1},"
             f"title={_gh_escape('moya: skipped')}::{_gh_escape(finding.message(lang))}"
+        )
+    for risk in report.risks:
+        level = "error" if risk.kind in ("exfiltration", "webhook", "stealth") else "warning"
+        lines.append(
+            f"::{level} file={_gh_escape(risk.path)},"
+            f"line={risk.line or 1},"
+            f"title={_gh_escape('moya: risky instruction')}::"
+            f"{_gh_escape(risk_message(lang, risk) + ' → ' + risk_advice(lang, risk))}"
         )
     lines.append(_summary_line(report))
     if not report.failed:
@@ -414,15 +601,156 @@ def render_github(report: Report) -> str:
 
 
 # ---------------------------------------------------------------------------
+# GitHub Actions job summary
+# ---------------------------------------------------------------------------
+
+
+def _md_cell(value: str) -> str:
+    return value.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def render_step_summary(report: Report) -> str:
+    """A Markdown table a non-developer can read on the Actions summary page."""
+
+    lang = report.lang
+    lines: list[str] = [text(lang, "summary_md_title", version=__version__), ""]
+
+    if report.problems:
+        lines.append(text(lang, "summary_md_problems", problems=len(report.problems)))
+        lines.append("")
+        lines.append(text(lang, "summary_md_head"))
+        for index, finding in enumerate(report.problems, start=1):
+            what = finding.message(lang)
+            hint = finding.hint(lang)
+            if hint:
+                what = f"{what} ({hint})"
+            lines.append(
+                text(
+                    lang,
+                    "summary_md_row",
+                    index=index,
+                    what=_md_cell(what),
+                    where=finding.target.location,
+                    next=_md_cell(finding.advice(lang)),
+                )
+            )
+    else:
+        lines.append(text(lang, "summary_md_clean"))
+
+    if report.risks:
+        lines.append("")
+        lines.append(text(lang, "summary_md_risks"))
+        for index, risk in enumerate(report.risks, start=1):
+            lines.append(
+                text(
+                    lang,
+                    "summary_md_row",
+                    index=index,
+                    what=_md_cell(risk_message(lang, risk)),
+                    where=risk.location,
+                    next=_md_cell(risk_advice(lang, risk)),
+                )
+            )
+
+    lines.append("")
+    lines.append(
+        text(
+            lang,
+            "summary_md_counts",
+            checked=report.checked,
+            files=report.files,
+            elapsed=f"{report.elapsed:.1f}",
+        )
+    )
+    if report.unknown:
+        lines.append("")
+        lines.append(text(lang, "summary_md_unknown", count=len(report.unknown)))
+    lines.append("")
+    lines.append(text(lang, "summary_md_footer"))
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_step_summary(report: Report, path: str | None = None) -> bool:
+    """Append the summary to ``$GITHUB_STEP_SUMMARY`` when the runner set it."""
+
+    target = path if path is not None else os.environ.get("GITHUB_STEP_SUMMARY", "")
+    if not target:
+        return False
+    try:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(render_step_summary(report))
+    except OSError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
 # arguments
 # ---------------------------------------------------------------------------
+
+
+def _add_scan_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("path", nargs="?", default=".", help="folder to check (default: .)")
+    parser.add_argument(
+        "--lang",
+        default=None,
+        metavar="en|ko",
+        help="language of the report: en (default) or ko",
+    )
+    parser.add_argument(
+        "--format",
+        default="text",
+        choices=FORMATS,
+        help="text (default), json, or github annotations",
+    )
+    parser.add_argument("--json", action="store_true", help="shortcut for --format json")
+    parser.add_argument(
+        "--check-urls",
+        action="store_true",
+        help="also test links found in docs and comments (slower)",
+    )
+    parser.add_argument(
+        "--only",
+        default=None,
+        metavar="LIST",
+        help="comma list of: " + ", ".join(SCAN_KINDS),
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="skip a file or folder, glob allowed (repeatable)",
+    )
+    parser.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="allow a name you know is fine: name, npm:name, pypi:name, github:owner/repo (repeatable)",
+    )
+    parser.add_argument("--timeout", type=float, default=None, help="seconds per request (default: 10)")
+    parser.add_argument("--jobs", type=int, default=None, help="parallel checks (default: 8)")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        default=None,
+        help="also fail when a name could not be checked (offline, rate limit)",
+    )
+    parser.add_argument("--quiet", action="store_true", help="print only the summary line")
+    parser.add_argument(
+        "--github-token",
+        default=None,
+        help="GitHub token for higher rate limits (default: $GITHUB_TOKEN)",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="moya",
-        description="모야 (moya) — check that the packages, GitHub Actions and links "
-        "an AI wrote into your project actually exist.",
+        description="모야 (moya) — check that the packages, Docker images, CDN scripts, "
+        "GitHub Actions and links an AI wrote into your project actually exist.",
         epilog="Run `moya` with no arguments to check the folder you are in. "
         "Report a bug: https://github.com/hodoi-ing/moya/issues",
     )
@@ -430,58 +758,40 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", metavar="command")
 
     scan_parser = subparsers.add_parser("scan", help="check a folder (this is also the default)")
-    scan_parser.add_argument("path", nargs="?", default=".", help="folder to check (default: .)")
-    scan_parser.add_argument(
-        "--lang",
-        default=None,
-        metavar="en|ko",
-        help="language of the report: en (default) or ko",
+    _add_scan_arguments(scan_parser)
+
+    check_parser = subparsers.add_parser("check", help="same as `moya scan` (the command AI agents are told to run)")
+    _add_scan_arguments(check_parser)
+
+    init_parser = subparsers.add_parser(
+        "init",
+        help="add a short instruction block so your AI assistant checks names before installing",
     )
-    scan_parser.add_argument(
-        "--format",
-        default="text",
-        choices=FORMATS,
-        help="text (default), json, or github annotations",
+    init_parser.add_argument("path", nargs="?", default=".", help="project folder (default: .)")
+    init_parser.add_argument(
+        "--target",
+        default="all",
+        choices=agentfiles.TARGETS,
+        help="which agent instruction file to write: codex (AGENTS.md), claude (CLAUDE.md), "
+        "cursor (.cursorrules) or all (default)",
     )
-    scan_parser.add_argument("--json", action="store_true", help="shortcut for --format json")
-    scan_parser.add_argument(
-        "--check-urls",
-        action="store_true",
-        help="also test links found in docs and comments (slower)",
+    init_parser.add_argument("--lang", default=None, metavar="en|ko", help="language of the messages: en or ko")
+
+    subparsers.add_parser("mcp", help="run a Model Context Protocol server on stdin/stdout (for Codex, Claude Code, Cursor)")
+
+    prompt_parser = subparsers.add_parser(
+        "prompt",
+        help="check a copied prompt before you paste it into an AI (file, --text, or stdin with `-`)",
     )
-    scan_parser.add_argument(
-        "--only",
-        default=None,
-        metavar="LIST",
-        help="comma list of: " + ", ".join(SCAN_KINDS),
+    prompt_parser.add_argument(
+        "source",
+        nargs="?",
+        default="-",
+        help="a .txt/.md file, or - to read the text from stdin (default: stdin)",
     )
-    scan_parser.add_argument(
-        "--exclude",
-        action="append",
-        default=[],
-        metavar="PATH",
-        help="skip a file or folder, glob allowed (repeatable)",
-    )
-    scan_parser.add_argument(
-        "--ignore",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="allow a name you know is fine: name, npm:name, pypi:name, github:owner/repo (repeatable)",
-    )
-    scan_parser.add_argument("--timeout", type=float, default=None, help="seconds per request (default: 10)")
-    scan_parser.add_argument("--jobs", type=int, default=8, help="parallel checks (default: 8)")
-    scan_parser.add_argument(
-        "--strict",
-        action="store_true",
-        help="also fail when a name could not be checked (offline, rate limit)",
-    )
-    scan_parser.add_argument("--quiet", action="store_true", help="print only the summary line")
-    scan_parser.add_argument(
-        "--github-token",
-        default=None,
-        help="GitHub token for higher rate limits (default: $GITHUB_TOKEN)",
-    )
+    prompt_parser.add_argument("--text", default=None, metavar="TEXT", help="the prompt text itself, in quotes")
+    prompt_parser.add_argument("--lang", default=None, metavar="en|ko", help="language of the report: en or ko")
+    prompt_parser.add_argument("--json", action="store_true", help="machine-readable output")
     return parser
 
 
@@ -490,7 +800,7 @@ def _with_default_command(argv: list[str]) -> list[str]:
 
     if not argv:
         return ["scan", "."]
-    top_level = {"scan", "-h", "--help", "--version", "-V"}
+    top_level = {"scan", "check", "init", "mcp", "prompt", "-h", "--help", "--version", "-V"}
     if argv[0] in top_level:
         return argv
     return ["scan"] + argv
@@ -500,17 +810,128 @@ def _only_kinds(raw: str | None, check_urls: bool) -> tuple[str, ...]:
     if raw:
         wanted = {item.strip().lower() for item in raw.split(",") if item.strip()}
         return tuple(kind for kind in SCAN_KINDS if kind in wanted)
-    kinds = ["manifests", "imports", "docs", "workflows"]
+    kinds = list(DEFAULT_KINDS)
     if check_urls:
         kinds.append("urls")
     return tuple(kinds)
+
+
+# ---------------------------------------------------------------------------
+# subcommands
+# ---------------------------------------------------------------------------
+
+
+def _run_init(args) -> int:
+    lang = args.lang if args.lang in LANGUAGES else "en"
+    root = os.path.abspath(args.path)
+    if not os.path.isdir(root):
+        print(f"moya: no such folder: {args.path}", file=sys.stderr)
+        return 2
+    if args.target not in agentfiles.TARGETS:
+        print(text(lang, "init_unknown", target=args.target), file=sys.stderr)
+        return 2
+
+    print(text(lang, "init_title", version=__version__))
+    print(text(lang, "init_target", target=args.target))
+    print("")
+    blocked = 0
+    for result in agentfiles.init(root, args.target):
+        if result.action == "blocked":
+            blocked += 1
+        print("  " + text(lang, f"init_{result.action}", path=result.path))
+    print("")
+    print(text(lang, "init_next"))
+    return 1 if blocked else 0
+
+
+def _run_mcp() -> int:
+    if sys.stdin.isatty():  # a person typed `moya mcp`: say what is happening
+        print(text("en", "mcp_ready", version=__version__), file=sys.stderr)
+    return mcp_server.serve(sys.stdin, sys.stdout, runner=tool_runner)
+
+
+MAX_PROMPT_BYTES = 1_500_000
+
+
+def _read_prompt(source: str, lang: str) -> tuple[str, str]:
+    """``(text, where it came from)`` for `moya prompt`."""
+
+    if source == "-":
+        data = sys.stdin.read(MAX_PROMPT_BYTES + 1)
+        return data[:MAX_PROMPT_BYTES], text(lang, "prompt_source_stdin")
+    path = os.path.abspath(source)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(source)
+    if os.path.getsize(path) > MAX_PROMPT_BYTES:
+        raise ValueError("too large")
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        return handle.read(MAX_PROMPT_BYTES), source
+
+
+def render_prompt_report(findings: list[RiskFinding], source: str, lines: int, lang: str) -> str:
+    """Kept as a thin wrapper so the CLI and tests read naturally."""
+
+    return render_prompt(findings, source, lines, lang)
+
+
+def _run_prompt(args) -> int:
+    lang = args.lang if args.lang in LANGUAGES else "en"
+    if args.text is not None:
+        body, source = args.text[:MAX_PROMPT_BYTES], text(lang, "prompt_source_text")
+    else:
+        try:
+            body, source = _read_prompt(args.source, lang)
+        except FileNotFoundError:
+            print(f"moya: no such file: {args.source}", file=sys.stderr)
+            return 2
+        except (OSError, ValueError) as exc:
+            print(f"moya: cannot read {args.source}: {exc}", file=sys.stderr)
+            return 2
+
+    findings = inspect_text(body, source)
+    lines = len(body.splitlines())
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "tool": "moya",
+                    "version": __version__,
+                    "source": source,
+                    "status": "dangerous" if findings else "safe",
+                    "lines": lines,
+                    "risks": [
+                        {
+                            "kind": risk.kind,
+                            "line": risk.line,
+                            "detail": risk.detail,
+                            "snippet": risk.snippet,
+                            "message": risk_message(lang, risk),
+                            "advice": risk_advice(lang, risk),
+                        }
+                        for risk in findings
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print(render_prompt(findings, source, lines, lang))
+    return 1 if findings else 0
 
 
 def main(argv: list[str] | None = None, *, client: RegistryClient | None = None) -> int:
     raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
     parser = build_parser()
     args = parser.parse_args(_with_default_command(raw_argv))
-    if args.command != "scan":
+
+    if args.command == "init":
+        return _run_init(args)
+    if args.command == "mcp":
+        return _run_mcp()
+    if args.command == "prompt":
+        return _run_prompt(args)
+    if args.command not in ("scan", "check"):
         parser.print_help()
         return 0
 
@@ -519,34 +940,18 @@ def main(argv: list[str] | None = None, *, client: RegistryClient | None = None)
         print(f"moya: no such folder: {args.path}", file=sys.stderr)
         return 2
 
-    config = load_config(root)
-    config_excludes = config.get("exclude") or config.get("excludes") or []
-    config_ignores = config.get("ignore") or []
-    if isinstance(config_excludes, str):
-        config_excludes = [config_excludes]
-    if isinstance(config_ignores, str):
-        config_ignores = [config_ignores]
-
-    lang = args.lang or config.get("lang") or "en"
-    if lang not in LANGUAGES:
-        lang = "en"
-
-    check_urls = bool(args.check_urls or config.get("check_urls") or config.get("check-urls"))
-    kinds = _only_kinds(args.only, check_urls)
-    excludes = tuple(str(item) for item in config_excludes) + tuple(args.exclude)
-    ignores = tuple(str(item) for item in config_ignores) + tuple(args.ignore)
-    timeout = args.timeout or float(config.get("timeout") or 10)
-    token = args.github_token or os.environ.get("MOYA_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
-
-    client = client or RegistryClient(timeout=timeout, github_token=token)
-    report = scan(
+    token = args.github_token
+    report = run_check(
         root,
-        kinds=kinds,
-        excludes=excludes,
-        ignores=ignores,
-        lang=lang,
-        jobs=max(1, args.jobs),
+        lang=args.lang,
+        only=args.only,
+        check_urls=True if args.check_urls else None,
+        excludes=tuple(args.exclude),
+        ignores=tuple(args.ignore),
+        jobs=args.jobs,
         strict=args.strict,
+        timeout=args.timeout,
+        token=token,
         client=client,
     )
 
@@ -558,6 +963,7 @@ def main(argv: list[str] | None = None, *, client: RegistryClient | None = None)
     else:
         print(render_text(report, quiet=args.quiet))
 
+    write_step_summary(report)
     return 1 if report.failed else 0
 
 

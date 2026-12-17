@@ -1,5 +1,5 @@
 name: "moya (모야)"
-description: "Catch AI-hallucinated packages, fake GitHub Actions and dead links before they land in your repo. Beginner friendly: every finding comes with a next step."
+description: "Catch AI-hallucinated packages, Docker images, CDN scripts, fake GitHub Actions and dead links before they land in your repo. Beginner friendly: every finding comes with a next step, and the result is written to the job summary."
 author: hodori
 
 branding:
@@ -45,6 +45,8 @@ runs:
       shell: bash
       run: python -m pip install --quiet --disable-pip-version-check "${{ github.action_path }}"
 
+    # moya writes the human-readable result to $GITHUB_STEP_SUMMARY itself
+    # (a Markdown table on the run's summary page), so there is no second step.
     - name: Check every name the AI wrote
       id: scan
       shell: bash
@@ -69,17 +71,3 @@ runs:
           echo "status=clean" >> "$GITHUB_OUTPUT"
         fi
         exit "$code"
-
-    - name: Summary
-      if: always()
-      shell: bash
-      run: |
-        {
-          echo "### 모야 moya"
-          echo ""
-          if [ "${{ steps.scan.outputs.status }}" = "problems" ]; then
-            echo "❌ Something in this repository does not exist. Open the **Files changed** tab to see the red lines, or read the log above for the next step."
-          else
-            echo "✅ Every package, GitHub Action and link checked really exists."
-          fi
-        } >> "$GITHUB_STEP_SUMMARY"

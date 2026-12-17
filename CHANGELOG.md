@@ -1,5 +1,99 @@
 # Changelog
 
+## 0.2.0 — 2026-12-17
+
+Bigger than 0.1.0 in everything except dependencies: still zero.
+
+### Added
+
+- **Dockerfile and compose checker** — `FROM image:tag` in `Dockerfile*` and `image:` in
+  `docker-compose*.yml` / `compose*.yml` are verified against the Docker Hub API, including the tag when one is
+  pinned. `scratch`, build-stage aliases, `--platform=` flags, `${VAR}` references, digests and non-Docker-Hub
+  registries (`ghcr.io`, `quay.io`, private) are skipped rather than guessed at. A real image with a wrong tag says
+  so ("has the image, but not the tag").
+- **Front-end CDN checker** — `<script src>` and `<link href>` pointing at jsDelivr, unpkg, esm.sh or cdnjs in
+  `*.html` / `*.htm` are fetched exactly as the browser would, so a hallucinated package *or* a wrong file path
+  inside a real package is caught. `<link rel>` is respected, protocol-relative URLs are understood.
+- **"Did you mean …?" hints** — a curated list of 139 popular PyPI and 123 popular npm packages, compared with a
+  Damerau-Levenshtein (optimal string alignment) distance. A missing name within two typos shows
+  `Hint: did you mean “requests”?` / `혹시 “requests” 오타 아니에요?`, in the text report, the GitHub annotations,
+  the job summary and the JSON payload (`hint`, `suggestion`). Only ever shown for a name that is confirmed
+  missing, never for one that exists.
+- **`moya init [--target codex|claude|cursor|all]`** — writes one short bilingual block between
+  `<!-- moya:begin -->` and `<!-- moya:end -->` into `AGENTS.md`, `CLAUDE.md` and/or `.cursorrules`, so the agent
+  knows to run `moya check` before installing. Idempotent, and existing content is preserved byte for byte.
+- **`moya mcp`** — a zero-dependency Model Context Protocol server (JSON-RPC 2.0 over stdio) exposing
+  `moya_check` and `moya_scan` to Codex, Claude Code and Cursor, with `initialize`, `tools/list`, `tools/call`,
+  `ping`, notifications, batches and proper JSON-RPC error codes.
+- **`moya check`** — the same command as `moya scan`, under the name AI instructions point at.
+- **Prompt injection and data-exfiltration detection** — `moya scan` now reads the files an AI agent treats as
+  instructions (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `SKILL.md`,
+  `copilot-instructions.md`, `GEMINI.md`, `.clinerules`, and anything under `prompts/`), and reports eight kinds
+  of risk: hidden Unicode (zero-width, bidi overrides, the `U+E0000–E007F` tag block, BOM), data-exfiltration
+  commands next to sensitive paths, exfiltration webhooks (`discord.com/api/webhooks`, `api.telegram.org/bot`,
+  `webhook.site`, `pipedream.net`, `ngrok`, `requestbin`) and URL shorteners (`bit.ly`, `tinyurl.com`, `han.gl`,
+  `vo.la`, …), instructions hidden in HTML comments, base64/`atob`/`fromCharCode`/encoded-PowerShell
+  obfuscation, "act without telling the user" phrasing next to a sensitive target (EN and KO), instruction
+  overrides (`ignore previous instructions`, `이전 지시를 무시`, …) and mixed-script lookalike domains and names.
+- **`moya prompt [file | --text "…" | -]`** — checks a copied prompt *before* it is pasted into an assistant, with
+  `✅ Safe to use` / `❌ Dangerous pattern found — do not paste this.` in English and Korean, `--json` for tools,
+  and exit code `1` for anything risky.
+- **`moya_prompt` MCP tool** — the same check available to Codex, Claude Code and Cursor.
+- **GitHub Actions job summary** — when `GITHUB_STEP_SUMMARY` is set (the runner always sets it), a Markdown table
+  of problems is appended to the run's summary page, so a non-developer can read the result without the log. The
+  composite action no longer needs its own summary step.
+- **`docker`, `cdn` and `prompts` scan kinds**, on by default; `--only` accepts all three. `--ignore` understands
+  `docker:image`.
+- **A promotional banner** in `docs/moya-banner.png`, embedded at the top of both READMEs.
+- **Security hardening** (see below) with a dedicated test suite.
+
+### Security
+
+- **SSRF protection** — only `http` and `https` are ever requested; `file:`, `ftp:`, `data:`, `javascript:` and
+  every other scheme are refused before a socket is opened. Host names are resolved and refused when any answer is
+  loopback, private, link-local, CGNAT, multicast, reserved or unspecified (`127/8`, `10/8`, `172.16/12`,
+  `192.168/16`, `169.254/16` cloud metadata, `::1`, `fc00::/7`, `::ffff:127.0.0.1`), together with `localhost`,
+  `*.local`, `*.internal`, `*.home.arpa`, `*.test`, `*.invalid`. A blocked address is reported as *skipped*, never
+  as a problem.
+- **Redirect targets are re-checked** with the same policy, and the `Authorization` header is dropped when the host
+  changes, so a token cannot be forwarded elsewhere.
+- **Path traversal** — `read_text` refuses any path that resolves outside the scanned root (including symlinks),
+  skips non-regular files (named pipes, device nodes) and files above 1.5 MB; `iter_files` does not follow
+  symlinked directories. `moya init` refuses to write through a symlink or a folder that leads outside the project,
+  and only ever touches the three known file names. `-r`/`--requirement` lines in requirements files are never
+  followed.
+- **No dynamic execution anywhere** — no `eval`, `exec`, `compile`, `pickle`, `marshal`, `subprocess` or
+  `shell=True`; all parsing is static (`ast`, `json`, `tomllib`). A test walks the package AST to keep it that way.
+- **Bounded work** — at most 64 KB of a response body is read, timeouts are clamped to 1–60 seconds, HTML is scanned
+  with bounded quantifiers (no catastrophic backtracking), at most 2,000 CDN tags per page, package names longer
+  than 64 characters skip the distance matrix, and `moya mcp` refuses a JSON-RPC message larger than 1 MB.
+- **Untrusted prompt text is sanitised before printing** — control characters are stripped from every excerpt, so
+  a hostile prompt cannot redraw a terminal or hide output.
+- **Secret hygiene** — the GitHub token travels in a header, only to `api.github.com`, and is scrubbed (`***`) from
+  every error string before it can reach a report, a log line or JSON. Tokens are never put in a URL, and URLs
+  carrying embedded credentials are refused.
+- **Tests** — `tests/test_security.py` covers SSRF blocking, redirect handling, path traversal, resource limits,
+  ReDoS-shaped inputs, token non-leakage and the absence of dynamic execution; `tests/test_prompts.py` covers the
+  hidden-Unicode, exfiltration, webhook, HTML-comment, obfuscation, stealth, override and homoglyph detectors.
+
+### Changed
+
+- `--timeout` is clamped to 1–60 seconds; `--jobs` and `--strict` now also fall back to `[tool.moya]` (`jobs`,
+  `strict`) instead of only the built-in defaults.
+- The JSON report gained `tag`, `hint` and `suggestion` per problem, and `http_status` keeps the raw status.
+- `moya --help` and the package description mention Docker, CDN scripts and the MCP server.
+
+### Fixed
+
+- A Docker tag that does not exist is no longer reported as a missing image.
+- Reading a file in a scanned repository can no longer hang on a named pipe or follow a symlink out of the project.
+
+### Notes
+
+- Still zero runtime dependencies: Python 3.11+ standard library only.
+- Offline, timeouts, rate limits, blocked addresses and 5xx answers are reported as skipped and never fail a run;
+  `--strict` opts into failing on them.
+
 ## 0.1.0 — 2026-12-17
 
 First public release.

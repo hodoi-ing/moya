@@ -11,6 +11,7 @@ import ast
 import json
 import os
 import re
+import stat
 import sys
 import tomllib
 import urllib.parse
@@ -139,12 +140,13 @@ NODE_BUILTINS = frozenset(
 class Target:
     """One name to verify, plus the place that mentions it."""
 
-    ecosystem: str  # npm | pypi | github | url
-    name: str  # package name, owner/repo, or link
+    ecosystem: str  # npm | pypi | github | url | docker | cdn
+    name: str  # package name, owner/repo, image name, or link
     path: str  # repository-relative file
     line: int  # 1-based line number, 0 when unknown
-    kind: str  # manifest | import | doc | workflow | url
+    kind: str  # manifest | import | doc | workflow | url | dockerfile | compose | cdn-*
     origin: str = ""  # original spelling when it differs from `name`
+    tag: str = ""  # image tag for ecosystem == "docker"
 
     @property
     def location(self) -> str:
@@ -201,12 +203,32 @@ def iter_files(root: str, excludes: tuple[str, ...] = ()) -> list[str]:
 
 
 def read_text(root: str, rel_path: str) -> str:
+    """Read one file inside ``root``.
+
+    Safety rules, because the repository being scanned is not trusted:
+
+    * a path that resolves outside ``root`` is not read at all, so a symlink
+      to ``/etc/passwd`` (or ``../../.ssh/id_rsa``) in a scanned repository
+      stays unread;
+    * only regular files are read, so a named pipe or a device node cannot
+      make moya hang;
+    * nothing larger than :data:`MAX_FILE_BYTES` is read.
+    """
+
     full = os.path.join(root, rel_path)
     try:
-        if os.path.getsize(full) > MAX_FILE_BYTES:
+        real_root = os.path.realpath(root)
+        real_file = os.path.realpath(full)
+        if real_file != real_root and not real_file.startswith(real_root + os.sep):
             return ""
-        with open(full, "r", encoding="utf-8", errors="replace") as handle:
-            return handle.read()
+        info = os.stat(real_file)
+    except (OSError, ValueError):
+        return ""
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+        return ""
+    try:
+        with open(real_file, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read(MAX_FILE_BYTES)
     except OSError:
         return ""
 

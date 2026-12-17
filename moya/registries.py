@@ -4,22 +4,216 @@ Every lookup returns a :class:`RegistryResult` instead of raising.  ``exists``
 is ``True`` (found), ``False`` (definitely not there) or ``None`` (could not
 tell: offline, timeout, rate limit).  An unknown is never reported as a
 problem: moya would rather stay quiet than cry wolf at a beginner.
+
+Security rules for every request this module makes:
+
+* **http and https only.**  ``file:``, ``ftp:``, ``data:``, ``javascript:`` and
+  every other scheme is refused before a socket is opened, so a link written
+  in a scanned README cannot make moya read a local file.
+* **Public addresses only.**  ``localhost``, private ranges (``10/8``,
+  ``172.16/12``, ``192.168/16``), loopback, link-local, CGNAT and IPv6
+  equivalents are refused, and redirects are re-checked the same way.  A
+  scanned repository cannot use moya as a probe into the network it runs on.
+* **Bounded.**  A fixed timeout, and at most :data:`MAX_RESPONSE_BYTES` of a
+  response body are read.
+* **No secrets in output.**  A GitHub token travels in a header only, never in
+  a URL, and is scrubbed from any error text before it reaches a report.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import socket
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from typing import Callable
+
+from .containers import split_image
 
 USER_AGENT = "moya-check (+https://github.com/hodoi-ing/moya)"
 
 NPM_REGISTRY = "https://registry.npmjs.org/"
 PYPI_JSON = "https://pypi.org/pypi/{name}/json"
 GITHUB_REPO = "https://api.github.com/repos/{slug}"
+DOCKER_HUB = "https://hub.docker.com/v2/repositories/{path}"
+DOCKER_HUB_TAG = "https://hub.docker.com/v2/repositories/{path}/tags/{tag}"
+
+ALLOWED_SCHEMES = ("http", "https")
+MAX_RESPONSE_BYTES = 64 * 1024
+MIN_TIMEOUT = 1.0
+MAX_TIMEOUT = 60.0
+REDACTED = "***"
+
+#: Names that never leave the machine, whatever DNS says.
+LOCAL_NAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "ip6-localhost",
+        "ip6-loopback",
+        "metadata",
+        "metadata.google.internal",
+        "instance-data",
+    }
+)
+LOCAL_SUFFIXES = (".localhost", ".local", ".localdomain", ".internal", ".home.arpa", ".test", ".invalid")
+
+#: Names we have already decided about, so one scan resolves each host once.
+_HOST_CACHE: dict[str, tuple[bool, str]] = {}
+_HOST_LOCK = threading.Lock()
+HOST_CACHE_LIMIT = 512
+
+#: ``(allowed, reason)`` for a host name.
+HostPolicy = Callable[[str], "tuple[bool, str]"]
+
+
+# ---------------------------------------------------------------------------
+# address policy
+# ---------------------------------------------------------------------------
+
+
+def _ip_is_public(value: str) -> bool:
+    """True only for a globally routable address."""
+
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    if address.version == 6:
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            address = mapped
+        elif getattr(address, "scope_id", None):
+            return False
+    if (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    ):
+        return False
+    return address.is_global
+
+
+def host_is_public(host: str) -> tuple[bool, str]:
+    """``(allowed, reason)`` — refuse anything that is not a public host."""
+
+    name = (host or "").strip().strip("[]").rstrip(".").lower()
+    if not name:
+        return False, "the address has no host name"
+    with _HOST_LOCK:
+        cached = _HOST_CACHE.get(name)
+    if cached is not None:
+        return cached
+
+    verdict = _judge_host(name)
+    with _HOST_LOCK:
+        if len(_HOST_CACHE) >= HOST_CACHE_LIMIT:
+            _HOST_CACHE.clear()
+        _HOST_CACHE[name] = verdict
+    return verdict
+
+
+def _judge_host(name: str) -> tuple[bool, str]:
+    if name in LOCAL_NAMES or name.endswith(LOCAL_SUFFIXES):
+        return False, f"{name} is a local name, so it is not checked"
+    try:
+        literal = ipaddress.ip_address(name)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if _ip_is_public(str(literal)):
+            return True, ""
+        return False, f"{name} is a private or reserved address, so it is not checked"
+    try:
+        infos = socket.getaddrinfo(name, None, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError, OSError):
+        # Nothing resolves here.  There is no address to protect, and the
+        # request itself will fail into a harmless "could not check".
+        return True, ""
+    for info in infos:
+        address = info[4][0]
+        if not _ip_is_public(address):
+            return False, f"{name} points at a private address, so it is not checked"
+    return True, ""
+
+
+def url_is_allowed(url: str, host_policy: HostPolicy | None = None) -> tuple[bool, str]:
+    """``(allowed, reason)`` for a full URL, before any connection is made."""
+
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False, "the address cannot be read"
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ALLOWED_SCHEMES:
+        return False, f"only http and https addresses are checked ({scheme or 'no scheme'})"
+    if parsed.username or parsed.password:
+        return False, "an address with a user name or password inside it is not checked"
+    policy = host_policy or host_is_public
+    return policy(parsed.hostname or "")
+
+
+def redact(value: str, token: str | None) -> str:
+    """Remove a secret from text that is about to be shown."""
+
+    text = str(value or "")
+    if token:
+        text = text.replace(token, REDACTED)
+    return text
+
+
+def _host_of(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# fetching
+# ---------------------------------------------------------------------------
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only when its target passes the same policy.
+
+    The Authorization header is dropped when the host changes, so a token for
+    api.github.com can never be forwarded to another server.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102 - stdlib signature
+        allowed, _reason = url_is_allowed(newurl)
+        if not allowed:
+            return None
+        new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_request is None:
+            return None
+        try:
+            old_host = urllib.parse.urlsplit(req.full_url).netloc.lower()
+            new_host = urllib.parse.urlsplit(newurl).netloc.lower()
+        except ValueError:
+            return None
+        if old_host != new_host:
+            for carrier in (new_request.headers, getattr(new_request, "unredirected_hdrs", {})):
+                if "Authorization" in carrier:
+                    del carrier["Authorization"]
+        return new_request
+
+
+OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+
+
+def open_url(request: urllib.request.Request, timeout: float):
+    """One HTTP request, with moya's redirect policy applied."""
+
+    return OPENER.open(request, timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -29,6 +223,7 @@ class RegistryResult:
     exists: bool | None
     reason: str = ""
     status: int | None = None
+    kind: str = ""  # a finer message choice, e.g. "docker-tag"
 
     @property
     def found(self) -> bool:
@@ -48,44 +243,53 @@ def _normalise(name: str) -> str:
 
 
 class RegistryClient:
-    """Checks names against npm, PyPI, GitHub and plain URLs, with a cache."""
+    """Checks names against npm, PyPI, Docker Hub, GitHub and plain URLs, with a cache."""
 
     def __init__(
         self,
         timeout: float = 10.0,
         user_agent: str = USER_AGENT,
         github_token: str | None = None,
+        host_policy: HostPolicy | None = None,
     ) -> None:
-        self.timeout = timeout
+        self.timeout = _clamp_timeout(timeout)
         self.user_agent = user_agent
         self.github_token = github_token
+        self.host_policy = host_policy
         self._cache: dict[tuple[str, str], RegistryResult] = {}
         self._lock = threading.Lock()
 
     # -- plumbing ---------------------------------------------------------
 
+    def _allowed(self, url: str) -> tuple[bool, str]:
+        return url_is_allowed(url, self.host_policy)
+
     def _request(self, url: str, method: str = "GET") -> tuple[int | None, bytes, str]:
         # Percent-encode anything a HTTP request line cannot carry (spaces,
         # Korean characters in a copied link) instead of failing on it.
         url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%~")
+        allowed, reason = self._allowed(url)
+        if not allowed:
+            return None, b"", f"skipped by moya — {reason}"
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "application/json, text/html;q=0.8, */*;q=0.5",
         }
-        if self.github_token and "api.github.com" in url:
+        if self.github_token and _host_of(url) == "api.github.com":
+            # Compare the host, not a substring: api.github.com.example.net is not GitHub.
             headers["Authorization"] = f"Bearer {self.github_token}"
         request = urllib.request.Request(url, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return response.status, response.read(4096), ""
+            with open_url(request, self.timeout) as response:
+                return response.status, response.read(MAX_RESPONSE_BYTES), ""
         except urllib.error.HTTPError as exc:
-            return exc.code, b"", f"HTTP {exc.code}"
+            return exc.code, b"", redact(f"HTTP {exc.code}", self.github_token)
         except urllib.error.URLError as exc:
-            return None, b"", str(getattr(exc, "reason", exc))
+            return None, b"", redact(str(getattr(exc, "reason", exc)), self.github_token)
         except (TimeoutError, OSError) as exc:
-            return None, b"", str(exc) or exc.__class__.__name__
+            return None, b"", redact(str(exc) or exc.__class__.__name__, self.github_token)
         except (ValueError, UnicodeError) as exc:
-            return None, b"", str(exc) or "the address cannot be requested"
+            return None, b"", redact(str(exc) or "the address cannot be requested", self.github_token)
 
     def _cached(self, key: tuple[str, str], compute) -> RegistryResult:
         with self._lock:
@@ -96,8 +300,8 @@ class RegistryClient:
             self._cache[key] = result
         return result
 
-    @staticmethod
-    def _verdict(status: int | None, error: str, what: str) -> RegistryResult:
+    def _verdict(self, status: int | None, error: str, what: str) -> RegistryResult:
+        error = redact(error, self.github_token)
         if status == 200:
             return RegistryResult(True, "", status)
         if status in (404, 410):
@@ -148,8 +352,36 @@ class RegistryClient:
         key = ("github", _normalise(slug))
 
         def compute() -> RegistryResult:
-            status, _body, error = self._request(GITHUB_REPO.format(slug=slug))
+            status, _body, error = self._request(GITHUB_REPO.format(slug=urllib.parse.quote(slug, safe="/")))
             return self._verdict(status, error, "GitHub")
+
+        return self._cached(key, compute)
+
+    def docker(self, image: str, tag: str = "") -> RegistryResult:
+        """Does this image (and tag) exist on Docker Hub's public registry?"""
+
+        ref = split_image(f"{image}:{tag}" if tag and ":" not in image else image)
+        if not ref.on_docker_hub:
+            return RegistryResult(None, "only Docker Hub images are checked", None)
+        key = ("docker", f"{ref.hub_path}:{tag}" if tag else ref.hub_path)
+
+        def compute() -> RegistryResult:
+            if tag:
+                url = DOCKER_HUB_TAG.format(
+                    path=urllib.parse.quote(ref.hub_path, safe="/"),
+                    tag=urllib.parse.quote(tag, safe=""),
+                )
+                status, _body, error = self._request(url)
+                result = self._verdict(status, error, "Docker Hub")
+                if result.missing:
+                    # The image may simply not exist at all: say which is true.
+                    if self.docker(image).missing:
+                        return RegistryResult(False, "not found (Docker Hub)", status)
+                    return RegistryResult(False, f"no such tag ({tag})", status, kind="docker-tag")
+                return result
+            url = DOCKER_HUB.format(path=urllib.parse.quote(ref.hub_path, safe="/"))
+            status, _body, error = self._request(url)
+            return self._verdict(status, error, "Docker Hub")
 
         return self._cached(key, compute)
 
@@ -166,10 +398,12 @@ class RegistryClient:
                     status, error = fallback_status, fallback_error
             if status is None:
                 return RegistryResult(None, error or "no response", None)
-            if status < 400:
+            if status < 300:
                 return RegistryResult(True, "", status)
             if status in (404, 410):
                 return RegistryResult(False, f"HTTP {status}", status)
+            if status in (301, 302, 303, 307, 308):
+                return RegistryResult(None, f"redirects somewhere moya does not follow (HTTP {status})", status)
             if status in (401, 403, 429):
                 return RegistryResult(None, f"blocked or rate limited (HTTP {status})", status)
             if status >= 500:
@@ -177,3 +411,13 @@ class RegistryClient:
             return RegistryResult(None, f"HTTP {status}", status)
 
         return self._cached(key, compute)
+
+
+def _clamp_timeout(value: float) -> float:
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return 10.0
+    if seconds != seconds:  # NaN
+        return 10.0
+    return max(MIN_TIMEOUT, min(seconds, MAX_TIMEOUT))
