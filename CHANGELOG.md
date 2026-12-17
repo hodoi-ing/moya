@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.3.1 — 2026-12-18
+
+The release that shows its work. Same code paths, same zero dependencies — plus an external audit with its
+commands written down, a browser page the browser itself locks, and release files you can check.
+
+### Added
+
+- **`SECURITY.md`** — supported versions, the private reporting channel
+  (GitHub Security Advisories, 3-day acknowledgement, 7-day first assessment, 90-day disclosure), what is in and
+  out of scope, the eight design rules the code is written to (zero dependencies, no dynamic execution, one
+  argv-list subprocess door, public-address-only network with redirect re-checks, folder confinement, no
+  secrets in output or cache, neutralised untrusted text, the locked-down browser page), and the evidence for
+  each claim. A Korean summary sits at the end.
+- **`docs/SECURITY_AUDIT.md`** — the audit record: Bandit 1.9.4 over `moya/` (17 modules, 5,511 LOC) at every
+  severity with **0 findings**, the three annotated results argued individually (B404, B603, B104), the seven
+  Low results in `tests/` explained as deliberate fake tokens, a twelve-row threat model (threat → control →
+  the test that pins it), the reproduction commands, and a plain "Limits" section (no fuzzing, no formal
+  verification, URL-level SSRF checks).
+- **Content-Security-Policy on the browser checker** — `default-src 'none'; script-src 'unsafe-inline';
+  style-src 'unsafe-inline'; img-src 'self' data:; connect-src registry.npmjs.org pypi.org api.github.com;
+  font-src/media-src/object-src/frame-src/worker-src/manifest-src 'none'; form-action 'none'; base-uri 'none';
+  require-trusted-types-for 'script'`. The page can load no foreign script, frame or font and can reach no host
+  but the three registries. An address pasted into the command tab outside those three is no longer requested:
+  the page says it is outside its policy and points at `moya scan . --check-urls`. Ten tests in
+  `tests/test_web.py` parse the delivered header (`connect-src` set, no wildcard, no bare scheme, no
+  `unsafe-eval`, forms and `<base>` closed, Trusted Types required) and keep the page's own `CSP_HOSTS`
+  allowlist in step with it, so the page and the policy cannot drift apart.
+- **`SHA256SUMS.txt` on the release** — the wheel and the source distribution are checksummed (and the sdist is
+  the tree that was tested); `sha256sum -c SHA256SUMS.txt` is documented in `SECURITY.md`.
+- **`docs/security-workflow.yml`** — an optional, ready-to-paste workflow for Bandit and CodeQL, kept in `docs/`
+  because the automation token that maintains this repository cannot write to `.github/workflows/`.
+- **"How moya proves it is safe"** — a claim/evidence table at the top of `README.md`, and the same table in
+  Korean at the top of `README.ko.md`, plus `bandit` and `SECURITY.md` badges.
+
+### Changed
+
+- `moya/install.py` and `moya/scanners.py` carry three `# nosec` annotations where Bandit's pattern matches the
+  safe half of a check (the single `subprocess` import, the `shell=False` argv call, and the placeholder host
+  string `"0.0.0.0"`). Each reason is written above the line; no behaviour changed.
+- `tests/test_summary.py` uses a display-only root (`"demo-project"`) instead of a hard-coded `/tmp/x`, which
+  removes Bandit's B108 (insecure temporary directory) from the repository.
+- `moya --version`, the reports, the action examples and both READMEs are at `0.3.1`, and the README examples
+  now point at `hodoi-ing/moya@v0.3.1`.
+### Fixed
+
+- A bracketed address that is not valid IPv6 (`http://[::1]/`, or a half-written one) in a scanned README stopped
+  the whole scan with `ValueError: Invalid IPv6 URL` from `urllib.parse.urlsplit`. `looks_like_placeholder` now
+  treats such a string as an example and skips it, so one odd line in a document cannot fail a CI job. Found by
+  this repository's own self-scan while the audit record was being written; pinned by `tests/test_docs.py`.
+
+- The test suite grew from 464 to 475 tests (ten of them about the CSP, one for the malformed-URL crash below).
+
 ## 0.3.0 — 2026-12-18
 
 The release where "does this exist?" gets a second question: *is this the one I meant?* Still zero dependencies,
