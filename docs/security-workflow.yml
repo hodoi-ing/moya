@@ -1,0 +1,68 @@
+# Security scanning for moya — copy this file to .github/workflows/security.yml
+#
+# This is an example kept in docs/ because the automation token that maintains
+# this repository cannot write to .github/workflows/. To turn it on:
+#
+#   1. GitHub → your fork of hodoi-ing/moya → Add file → Create new file
+#   2. Name: .github/workflows/security.yml
+#   3. Paste everything below the "---" line, then Commit.
+#
+# Two independent checks:
+#   * bandit  — static security analysis of the Python package (fails on Medium+)
+#   * codeql  — GitHub's semantic analysis of the Python package and of the
+#               JavaScript inside docs/index.html (results in the Security tab)
+#
+# CodeQL needs "Code scanning" enabled for the repository; on a public
+# repository it is free. If GitHub's "default setup" for CodeQL is already on,
+# keep one of them, not both.
+---
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bandit:
+    name: bandit (static security analysis)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install bandit (pinned)
+        run: python -m pip install --quiet --disable-pip-version-check bandit==1.9.4
+      - name: Audit the shipped package — Medium and High fail the build
+        run: bandit -r moya -ll
+      - name: Full repository, Low included (recorded, not fatal)
+        run: bandit -r . -l --exit-zero
+
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ["python", "javascript-typescript"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+      - uses: github/codeql-action/autobuild@v3
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

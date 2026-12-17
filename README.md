@@ -11,6 +11,8 @@
 [![CI](https://github.com/hodoi-ing/moya/actions/workflows/ci.yml/badge.svg)](https://github.com/hodoi-ing/moya/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Dependencies](https://img.shields.io/badge/runtime%20dependencies-0-brightgreen)
+[![Bandit](https://img.shields.io/badge/bandit-0%20findings-brightgreen)](docs/SECURITY_AUDIT.md)
+[![Security policy](https://img.shields.io/badge/security-policy-0e162b)](SECURITY.md)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 </div>
@@ -42,6 +44,28 @@ On top of that, every name that does **not** exist gets a **"did you mean?"** hi
 *"Hint: did you mean “requests”?"* — in English and Korean.
 
 No account. No API key. No paid service. No dependencies — Python 3.11 and its standard library.
+
+---
+
+## How moya proves it is safe
+
+moya reads other people's repositories and runs a public page anyone can paste a prompt into, so its own
+conduct is part of the product. Each claim below has a test or a record behind it — follow the link instead of
+believing the sentence.
+
+| Claim | Evidence |
+| --- | --- |
+| **0 runtime dependencies** — nothing to audit but the standard library, and no update can change behaviour | `dependencies = []` in [pyproject.toml](pyproject.toml) |
+| **No dynamic execution** — no `eval`, `exec`, `pickle` or `shell=True`; a scanned repository is parsed, never run | [tests/test_security.py](tests/test_security.py) (45 tests) |
+| **The one program moya starts** is pip or npm, as an argument list: every package name is validated first (no `-`, no shell character, no path, no version specifier) | `moya/install.py`, `tests/test_security.py::InstallerTests` |
+| **Untrusted links cannot reach your intranet** — only `http(s)`, only public addresses, redirects re-checked, token scrubbed from every error | `moya/registries.py`, `tests/test_security.py` |
+| **The browser page loads nothing foreign and calls nobody but the three registries** — one static file, zero DOM sinks, and a `Content-Security-Policy` that makes the browser refuse the rest | `Content-Security-Policy` in [docs/index.html](docs/index.html) + 10 CSP tests in [tests/test_web.py](tests/test_web.py) |
+| **External static analysis: 0 findings** — Bandit 1.9.4 over the shipped package, every severity, with the three annotations argued in writing | [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) |
+| **The released files are the tested files** — the wheel and sdist are checksummed on every release from `v0.3.1` | `SHA256SUMS.txt` on the release; `sha256sum -c SHA256SUMS.txt` |
+| **Reporting a problem** — private advisory, 3-day acknowledgement, 7-day first assessment | [SECURITY.md](SECURITY.md) |
+
+The audit record also lists what it does **not** prove (no fuzzing campaign, no formal verification, a
+URL-only SSRF check) and how to re-run every command in it.
 
 ---
 
@@ -80,7 +104,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: hodoi-ing/moya@v0.3.0
+      - uses: hodoi-ing/moya@v0.3.1
 ```
 
 **5.** Click **Commit changes…**, then **Commit changes** again.
@@ -138,7 +162,7 @@ Real output from a small project where an AI invented names in a package file, a
 workflow:
 
 ```text
-moya v0.3.0 · 모야 — is everything in this repo real?
+moya v0.3.1 · 모야 — is everything in this repo real?
 checking . · 6 files
 
 ❌ Not found — most likely invented by an AI. Do not install it.
@@ -339,7 +363,7 @@ cat prompt.md | moya prompt -   # or through a pipe
 ```
 
 ```text
-moya v0.3.0 · moya prompt — is this text safe to paste into an AI?
+moya v0.3.1 · moya prompt — is this text safe to paste into an AI?
 checking the text you gave me · 12 lines
 
 ❌ Dangerous pattern found — do not paste this.
@@ -482,7 +506,7 @@ moya adds one short block between `<!-- moya:begin -->` and `<!-- moya:end -->`,
 twice changes nothing, and a file that already has rules of its own keeps every word:
 
 ```text
-moya v0.3.0 · moya init — teach your AI assistant to check names
+moya v0.3.1 · moya init — teach your AI assistant to check names
 target: all
 
   ✅ created AGENTS.md
@@ -530,7 +554,7 @@ waiting for you to run anything.
 ## The GitHub Action, in full
 
 ```yaml
-- uses: hodoi-ing/moya@v0.3.0
+- uses: hodoi-ing/moya@v0.3.1
   with:
     path: "."              # folder to check
     lang: "ko"             # en (default) or ko
@@ -650,6 +674,9 @@ reads and the links it follows are treated as untrusted input:
   characters stripped before printing, so a hostile prompt cannot hide output or redraw your terminal.
 
 These rules have their own test suite (`tests/test_security.py`), so a future change cannot quietly remove them.
+The browser page is locked the same way at the browser level — a Content-Security-Policy that allows
+`default-src 'none'` and three registry hosts, nothing else. For the full promise, its evidence and the private
+reporting channel, read [SECURITY.md](SECURITY.md) and the [security audit record](docs/SECURITY_AUDIT.md).
 
 ---
 
@@ -674,8 +701,9 @@ tell me instead.
 ```bash
 git clone https://github.com/hodoi-ing/moya
 cd moya
-python -m unittest discover -s tests -v    # 294 tests, no network needed
-python -m moya scan .                     # self-check
+python -m unittest discover -s tests -v    # 475 tests, no network needed
+python -m moya scan . --check-urls        # self-check
+bandit -r moya -ll                        # 0 findings; see docs/SECURITY_AUDIT.md
 ```
 
 Layout: `moya/scanners.py` finds the names and their locations, `moya/containers.py` reads Dockerfiles and compose
@@ -728,7 +756,7 @@ AI가 코드를 써 주면 그럴듯해 보이지만, 없는 패키지 이름·�
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.3.0
+         - uses: hodoi-ing/moya@v0.3.1
    ```
 
 5. **Actions** 탭에서 **moya**를 엽니다. ✅면 안전, ❌면 **Summary** 화면의 표나 로그에 파일·줄 번호와 함께

@@ -16,6 +16,27 @@ moya는 프로젝트에 적힌 이름을 하나씩 실제 저장소에 물어보
 
 ---
 
+## 안전하다는 것을 어떻게 증명하나요
+
+moya는 **남이 만든 저장소**를 읽고, 누구나 프롬프트를 붙여 넣는 **공개 웹페이지**를 돌립니다. 그래서 "믿어
+주세요"가 아니라 **검사와 기록**으로 보여 줍니다. 아래 근거는 직접 눌러 확인하실 수 있습니다.
+
+| 약속 | 근거 |
+| --- | --- |
+| 실행할 때 쓰는 외부 패키지가 **0개** — 파이썬 기본 기능만 씁니다 | `pyproject.toml`의 `dependencies = []` |
+| `eval`·`exec`·`pickle`·`shell=True` 없음 — 검사한 저장소를 실행하지 않고 읽기만 합니다 | [tests/test_security.py](tests/test_security.py) (45개) |
+| 프로그램을 실행하는 곳은 `moya install` 하나뿐 — 패키지 이름을 먼저 검증하고 인자 목록으로 넘깁니다 | [moya/install.py](moya/install.py) |
+| 링크 때문에 내 PC나 사내망을 찔러 보지 않습니다 — 공개 `http(s)`만, 리다이렉트도 다시 검사, 토큰은 결과에서 삭제 | [moya/registries.py](moya/registries.py) |
+| 브라우저 페이지는 외부 스크립트를 불러오지 않고, 레지스트리 **세 곳** 밖으로는 통신하지 못합니다(CSP) | [docs/index.html](docs/index.html) + CSP 테스트 10개 ([tests/test_web.py](tests/test_web.py)) |
+| 외부 정적 보안 분석 결과 **0건** (Bandit 1.9.4, 모든 심각도) | [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) |
+| 내려받은 파일이 검사한 파일과 같습니다 | 릴리스의 `SHA256SUMS.txt` → `sha256sum -c SHA256SUMS.txt` |
+| 취약점은 공개 이슈 대신 비공개로 제보, 3일 안에 답 | [SECURITY.md](SECURITY.md) |
+
+감사 기록에는 **증명하지 못하는 것**(퍼징 없음, 형식 검증 없음, 주소 검사는 URL 기준)과 **같은 결과를 다시
+확인하는 명령**도 함께 적어 두었습니다.
+
+---
+
 ## 1. 개발자가 아니어도 30초면 됩니다 (브라우저만)
 
 터미널을 열 필요가 없습니다. GitHub 웹사이트에서 클릭 몇 번이면 끝납니다.
@@ -45,7 +66,7 @@ moya는 프로젝트에 적힌 이름을 하나씩 실제 저장소에 물어보
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.3.0
+         - uses: hodoi-ing/moya@v0.3.1
    ```
 
 5. 아래로 내려 **Commit changes…** → **Commit changes**를 누릅니다.
@@ -304,7 +325,12 @@ moya는 **남이 만든 저장소**를 읽으면서 실행되므로, 그 안의 
 - **비밀 값을 남기지 않습니다.** GitHub 토큰은 헤더로만, `api.github.com`에만 보내고, 오류 문구·로그·JSON
   결과에서 지운 뒤 내보냅니다. 토큰을 URL에 넣는 일은 없습니다.
 
-이 원칙들은 `tests/test_security.py`에서 따로 시험합니다.
+브라우저 검사기는 같은 원칙을 **브라우저 수준에서** 한 번 더 잠급니다. 한 개의 정적 파일이고 DOM 싱크가
+없으며, `Content-Security-Policy`로 `default-src 'none'`과 레지스트리 세 곳 외의 연결을 막습니다. 명령어 탭에
+붙인 주소 중 그 세 곳이 아닌 주소는 아예 요청하지 않고 터미널에서 확인하라고 알려 줍니다.
+
+이 원칙들은 `tests/test_security.py`와 `tests/test_web.py`에서 따로 시험합니다. 전체 약속과 근거, 비공개
+제보 방법은 [SECURITY.md](SECURITY.md)와 [보안 감사 기록](docs/SECURITY_AUDIT.md)에 정리해 두었습니다.
 
 ---
 
