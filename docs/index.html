@@ -178,9 +178,10 @@
 
   .pkg-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule-soft); }
   .pkg-row {
-    display: grid; grid-template-columns: minmax(0, 1fr) 5.6rem minmax(0, 1.25fr);
-    gap: 10px 16px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--rule-soft);
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 6px 22px; align-items: baseline; padding: 13px 0; border-bottom: 1px solid var(--rule-soft);
   }
+  .pkg-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
   .pkg-name { font-family: var(--mono); font-size: 13.5px; overflow-wrap: anywhere; }
   .pkg-eco { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
   .pkg-state { font-size: 14px; font-weight: 600; }
@@ -188,8 +189,10 @@
   .pkg-state[data-state="missing"] { color: var(--accent); }
   .pkg-state[data-state="unknown"] { color: var(--warn); }
   .pkg-state[data-state="pending"] { color: var(--ink-3); font-weight: 400; }
-  .pkg-note { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); margin: 0; }
+  .pkg-note { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); margin: 0; line-height: 1.65; }
   .pkg-note code { font-family: var(--mono); font-size: 12.5px; }
+  .pkg-note a { border-bottom: 1px solid var(--rule); }
+  .pkg-note a:hover { border-bottom-color: var(--accent); }
   .pkg-warn { color: var(--warn); font-weight: 600; }
 
   .notes { display: grid; gap: 18px; margin-top: 34px; padding-top: 22px; border-top: 1px solid var(--rule); }
@@ -220,7 +223,7 @@
     .tab-num { display: none; }
     .det { grid-template-columns: 2rem minmax(0, 1fr); }
     .det-state { grid-column: 2; }
-    .pkg-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .pkg-row { grid-template-columns: minmax(0, 1fr); }
     .pkg-note { grid-column: 1 / -1; }
     .summary-num { font-size: 34px; }
     .summary-meta { margin-left: 0; width: 100%; }
@@ -1707,13 +1710,15 @@
 
     state.pkg.items.forEach(function (item, index) {
       var row = el('li', 'pkg-row');
+      var main = el('span', 'pkg-main');
       var name = el('span', 'pkg-name', item.name);
       var eco = el('span', 'pkg-eco', ecoLabel(item.eco));
       var status = el('span', 'pkg-state', t('pkg_pending'));
       status.setAttribute('data-state', 'pending');
       var note = el('p', 'pkg-note', '');
-      row.appendChild(name);
-      row.appendChild(eco);
+      main.appendChild(name);
+      main.appendChild(eco);
+      row.appendChild(main);
       row.appendChild(status);
       row.appendChild(note);
       list.appendChild(row);
@@ -1798,7 +1803,7 @@
         row.note.appendChild(el('span', 'pkg-warn', t('pkg_archived')));
       }
       if (result.url) {
-        row.note.appendChild(document.createTextNode(' '));
+        row.note.appendChild(document.createTextNode(' · '));
         var link = el('a', null, t('pkg_open'));
         link.setAttribute('href', result.url);
         link.setAttribute('target', '_blank');
@@ -1827,7 +1832,7 @@
         row.note.appendChild(document.createTextNode(t('pkg_hint', { name: result.hints.join(', ') })));
       }
       if (result.url) {
-        row.note.appendChild(document.createTextNode(' '));
+        row.note.appendChild(document.createTextNode(' · '));
         var emptyLink = el('a', null, t('pkg_open'));
         emptyLink.setAttribute('href', result.url);
         emptyLink.setAttribute('target', '_blank');
