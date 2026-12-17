@@ -144,8 +144,12 @@
   .summary-num { font-size: 42px; font-weight: 800; letter-spacing: -0.04em; line-height: 0.9; }
   .summary-num[data-tone="hit"] { color: var(--accent); }
   .summary-num[data-tone="clean"] { color: var(--ok); }
+  .summary-num[data-tone="warn"] { color: var(--warn); }
   .summary-text { font-size: 15px; color: var(--ink-2); }
   .summary-meta { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); }
+  .summary-counts {
+    margin: -12px 0 20px; font-family: var(--mono); font-size: 11.5px; color: var(--ink-3);
+  }
 
   .detectors { list-style: none; margin: 0 0 28px; padding: 0; border-top: 1px solid var(--rule-soft); }
   .det {
@@ -1269,6 +1273,12 @@
       pkg_sum_unknown: '확인 못 함 {n}',
       pkg_sum_placeholder: '자리만 {n}',
       pkg_placeholder: '자리만 있음',
+      pkg_attention: '{n}개 이름을 다시 확인하세요',
+      pkg_attention_one: '이름 하나를 다시 확인하세요',
+      pkg_unknown_text: '확인하지 못한 이름이 {n}개 있습니다',
+      pkg_unknown_one: '확인하지 못한 이름이 하나 있습니다',
+      pkg_all_clear: '이름이 모두 확인됐습니다',
+      pkg_checking: '{n}개 확인 중…',
       pkg_placeholder_note: 'npm에 이름만 자리 잡혀 있고 내용이 없는 빈 패키지입니다(0.0.1-security). 실제로 쓸 수 있는 패키지가 아닙니다.',
       pkg_found_pypi: 'PyPI에서 찾았습니다',
       pkg_found_npm: 'npm에서만 찾았습니다',
@@ -1408,6 +1418,12 @@
       pkg_sum_placeholder: '{n} placeholders',
       pkg_sum_placeholder_one: '{n} placeholder',
       pkg_placeholder: 'empty placeholder',
+      pkg_attention: '{n} names need another look',
+      pkg_attention_one: 'one name needs another look',
+      pkg_unknown_text: '{n} names could not be checked',
+      pkg_unknown_one: 'one name could not be checked',
+      pkg_all_clear: 'every name was confirmed',
+      pkg_checking: 'checking {n}…',
       pkg_placeholder_note: 'This name is only parked on npm as an empty 0.0.1-security package. There is no real package behind it.',
       pkg_found_pypi: 'found on PyPI',
       pkg_found_npm: 'found on npm only',
@@ -1723,7 +1739,7 @@
     }
     var box = el('div');
     box.appendChild(el('div', 'summary'));
-    var summaryBox = box.firstChild;
+    box.appendChild(el('p', 'summary-counts', ''));
     box.appendChild(el('ul', 'pkg-list'));
     var list = box.lastChild;
     host.appendChild(box);
@@ -1764,16 +1780,31 @@
       else counts.unknown += 1;
     });
     var total = state.pkg.items.length;
-    var number = el('span', 'summary-num', String(counts.exists));
-    number.setAttribute('data-tone', counts.missing > 0 || counts.placeholder > 0 ? 'hit' : 'clean');
+    var attention = counts.missing + counts.placeholder;
+    var head = attention || counts.unknown;
+    var number = el('span', 'summary-num', String(head));
+    number.setAttribute('data-tone', attention ? 'hit' : (counts.unknown ? 'warn' : 'clean'));
     summaryBox.appendChild(number);
+
+    var words;
+    if (attention) {
+      words = t(attention === 1 ? 'pkg_attention_one' : 'pkg_attention', { n: attention });
+    } else if (counts.unknown) {
+      words = t(counts.unknown === 1 ? 'pkg_unknown_one' : 'pkg_unknown_text', { n: counts.unknown });
+    } else {
+      words = t('pkg_all_clear');
+    }
+    summaryBox.appendChild(el('span', 'summary-text', words));
+    if (counts.pending) {
+      summaryBox.appendChild(el('span', 'summary-meta', t('pkg_checking', { n: counts.pending })));
+    }
+
     var pieces = [t('pkg_sum_total', { total: total }), unit('pkg_sum_exists', counts.exists)];
     if (counts.placeholder) pieces.push(unit('pkg_sum_placeholder', counts.placeholder));
     pieces.push(t('pkg_sum_missing', { n: counts.missing }));
     pieces.push(t('pkg_sum_unknown', { n: counts.unknown }));
-    summaryBox.appendChild(el('span', 'summary-text', pieces.join(' · ')));
-    var meta = el('span', 'summary-meta', state.pkg.mode && state.pkg.mode !== 'auto' ? state.pkg.mode.toUpperCase() : t('k_auto'));
-    summaryBox.appendChild(meta);
+    var countsLine = document.querySelector('#pkg-results .summary-counts');
+    if (countsLine) countsLine.textContent = pieces.join(' · ');
   }
 
   function paintRow(index) {
