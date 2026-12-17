@@ -1864,10 +1864,10 @@
       c_pkg_ok: '{registry}에서 확인',
       c_pkg_missing: '{registry}에 없습니다. AI가 지어낸 이름일 수 있습니다.',
       c_pkg_trap: '함정 의심: {reasons}',
-      c_pkg_unknown: '확인하지 못했습니다 ({reason}) — 통과로 세지 않습니다',
+      c_pkg_unknown: '확인하지 못했습니다 — {reason}',
       c_url_ok: '응답합니다',
       c_url_dead: '응답이 없습니다 ({reason}) — 그 주소로는 아무것도 되지 않습니다',
-      c_url_unknown: '확인하지 못했습니다 ({reason})',
+      c_url_unknown: '확인하지 못했습니다 — {reason}',
       trap_new: '{detail}일 전에 처음 올라옴',
       trap_new_today: '오늘 처음 올라옴',
       trap_new_one: '1일 전에 처음 올라옴',
@@ -1879,6 +1879,9 @@
       pkg_trap: '함정 의심',
       pkg_trap_note: '이름은 있지만 함정일 수 있습니다: {reasons}',
       pkg_trap_age: '브라우저는 최초 배포일을 확인하지 못합니다. 그 신호는 터미널의 moya install이 봅니다.',
+      reason_network: '응답 없음 — 오프라인이거나 브라우저가 가로막은 경우',
+      reason_ratelimit: 'GitHub 요청 한도 초과',
+      reason_status: '응답 코드 {code}',
       c_note1_t: '검사기는 명령어를 실행하지 않습니다',
       c_note1_b: '여기 붙여 넣은 줄은 이 탭 안에서 글자로만 읽힙니다. 내려받지도, 설치하지도, 셸에 넘기지도 않습니다. 실행은 언제나 직접 하세요.',
       c_note2_t: '패턴으로 알아보는 검사입니다',
@@ -2091,10 +2094,10 @@
       c_pkg_ok: 'found on {registry}',
       c_pkg_missing: 'not on {registry} — most likely a name an AI invented',
       c_pkg_trap: 'looks like a trap: {reasons}',
-      c_pkg_unknown: 'could not check ({reason}) — not counted as a pass',
+      c_pkg_unknown: 'could not check — {reason}',
       c_url_ok: 'answers',
       c_url_dead: 'does not answer ({reason}) — nothing will come of that address',
-      c_url_unknown: 'could not check ({reason})',
+      c_url_unknown: 'could not check — {reason}',
       trap_new: 'first published {detail} days ago',
       trap_new_today: 'first published today',
       trap_new_one: 'first published 1 day ago',
@@ -2106,6 +2109,9 @@
       pkg_trap: 'looks like a trap',
       pkg_trap_note: 'The name exists, but it may be a trap: {reasons}',
       pkg_trap_age: 'The browser cannot see the first publish date; the terminal moya install checks that signal.',
+      reason_network: 'no answer — offline, or blocked by the browser',
+      reason_ratelimit: 'GitHub rate limit used up',
+      reason_status: 'HTTP {code}',
       c_note1_t: 'This checker never runs the command',
       c_note1_b: 'The line you paste is read as text inside this tab. It is not downloaded, installed or handed to a shell. Running it is always your own step.',
       c_note2_t: 'It recognises patterns',
@@ -3018,12 +3024,14 @@
     return t('pkg_unknown');
   }
 
+  // A short reason that fits after "could not check —", not a full sentence
+  // in parentheses inside another sentence.
   function failureText(result) {
     if (!result) return '';
-    if (result.reason === 'network') return t('pkg_network');
-    if (result.reason === 'ratelimit') return t('pkg_ratelimit');
-    if (result.reason === 'status') return t('pkg_status', { code: result.code });
-    return result.note || '';
+    if (result.reason === 'network') return t('reason_network');
+    if (result.reason === 'ratelimit') return t('reason_ratelimit');
+    if (result.reason === 'status') return t('reason_status', { code: result.code });
+    return result.note || t('reason_network');
   }
 
   function commandNote(entry, status) {
