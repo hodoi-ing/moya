@@ -71,6 +71,8 @@
     font-family: var(--mono); font-size: 11px; letter-spacing: 0.18em;
     text-transform: uppercase; color: var(--accent); margin: 0;
   }
+  html[lang="ko"] .eyebrow { font-family: var(--sans); font-size: 12px; letter-spacing: 0.01em; font-weight: 600; }
+  html[lang="ko"] .brand-sub { font-family: var(--sans); letter-spacing: 0.01em; font-size: 11px; }
   .hero-title {
     font-size: clamp(30px, 4.3vw, 50px); line-height: 1.13; letter-spacing: -0.035em;
     font-weight: 800; margin: 16px 0 20px;
@@ -267,7 +269,7 @@
   </section>
 
   <div class="wrap">
-    <p class="noscript" data-i="noscript" hidden></p>
+    <noscript><p class="noscript">이 검사기는 자바스크립트로 돌아갑니다. 스크립트를 켜 주세요. This checker runs on JavaScript; turn scripts on.</p></noscript>
 
     <nav class="tabs" role="tablist" aria-label="Checker">
       <button class="tab is-on" id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="panel-1">
@@ -953,6 +955,16 @@
   // ---------------------------------------------------------------------
 
   var DEP_SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+  //: Words that show up in a pasted command or a YAML key, not a package name.
+  var SKIP_WORDS = {
+    npm: 1, install: 1, i: 1, add: 1, 'install': 1, pip: 1, pip3: 1, npx: 1, yarn: 1, pnpm: 1,
+    git: 1, clone: 1, run: 1, node: 1, python: 1, python3: 1, sudo: 1, apt: 1, brew: 1,
+    dependencies: 1, devdependencies: 1, peerdependencies: 1, optionaldependencies: 1,
+    scripts: 1, name: 1, version: 1, private: 1, description: 1, main: 1, type: 1, license: 1,
+    author: 1, engines: 1, browserslist: 1, keywords: 1, files: 1, exports: 1, imports: 1,
+    image: 1, build: 1, context: 1, services: 1, volumes: 1, ports: 1, environment: 1, restart: 1,
+    package: 1, lockfile: 1, registry: 1
+  };
   var NPM_NAME = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
   var PYPI_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
   var GITHUB_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -1047,11 +1059,13 @@
     }
 
     function addToken(token, line) {
+      if (/:\s*$/.test(token)) return false;  // a YAML key, not a name
       var value = String(token).replace(/^[("'\[]+/, '').replace(/[)"'\],;:.]+$/, '');
       if (!value) return false;
-      if (value.charAt(0) === '-' || value.charAt(0) === '-' || value.charAt(0) === '.' || value.charAt(0) === '/') return false;
+      if (value.charAt(0) === '-' || value.charAt(0) === '.' || value.charAt(0) === '/') return false;
       if (value.indexOf('://') > -1 || value.indexOf('$') > -1 || value.indexOf('{') > -1) return false;
       if (/^[&|><]+$/.test(value)) return false;
+      if (SKIP_WORDS[value.toLowerCase()] && mode !== 'npm' && mode !== 'pypi') return false;
 
       if (explicit) {
         if (mode === 'npm') { add('npm', npmName(value), line); return true; }
@@ -1191,7 +1205,6 @@
       h1b: '붙이기 전에 확인하세요.',
       lede: 'moya의 검사 8종이 이 브라우저 안에서 그대로 돌아갑니다. 프롬프트나 패키지 목록을 붙여 넣으면 끝이고, 설치할 것도 만들 계정도 없습니다.',
       privacy: '프롬프트 검사는 내용이 이 탭을 떠나지 않습니다. 패키지 검사는 이름만 npm·PyPI·GitHub에 물어봅니다.',
-      noscript: '이 검사기는 브라우저에서 자바스크립트로 돌아갑니다. 스크립트를 켜 주세요.',
       tab1: '프롬프트·규칙 검사',
       tab2: '패키지·매니페스트 검사',
       p_label: '검사할 프롬프트나 AI 규칙 문서',
@@ -1243,6 +1256,13 @@
       pkg_network: '요청이 막혔거나 응답이 없습니다. 오프라인이거나 브라우저가 가로막은 경우입니다.',
       pkg_status: '응답 코드 {code}',
       pkg_summary: '{total}개 중 {exists}개 존재 · {missing}개 없음 · {unknown}개 확인 못 함',
+      pkg_sum_total: '총 {total}개',
+      pkg_sum_exists: '존재 {n}',
+      pkg_sum_missing: '없음 {n}',
+      pkg_sum_unknown: '확인 못 함 {n}',
+      pkg_sum_placeholder: '자리만 {n}',
+      pkg_placeholder: '자리만 있음',
+      pkg_placeholder_note: 'npm에 이름만 자리 잡혀 있고 내용이 없는 빈 패키지입니다(0.0.1-security). 실제로 쓸 수 있는 패키지가 아닙니다.',
       pkg_open: '레지스트리에서 보기',
       note1_t: '확인 못 한 것은 통과로 처리하지 않습니다',
       note1_b: 'Docker Hub은 다른 출처에서의 요청을 막아 두어서, 이미지 이름은 여기서 늘 “확인 못 함”으로 나옵니다. 오프라인이거나 응답이 없을 때도 마찬가지입니다. 이미지·CDN 태그·링크까지 한 번에 보려면 터미널에서 moya scan . 을 돌리거나 GitHub Actions에 moya를 붙이세요. 저장소 README에 30초 설정이 있습니다.',
@@ -1312,7 +1332,6 @@
       h1b: 'checked before it lands.',
       lede: 'All eight moya checks run right here in your browser. Paste a prompt or a list of packages and that is the whole setup: nothing to install, no account.',
       privacy: 'Prompt checks never leave this tab. Package checks ask npm, PyPI and GitHub about the name only, never your content.',
-      noscript: 'This checker runs on JavaScript in your browser. Please turn scripts on.',
       tab1: 'Prompts & AI rules',
       tab2: 'Packages & manifests',
       p_label: 'Prompt or AI rule file',
@@ -1364,6 +1383,13 @@
       pkg_network: 'The request was blocked or got no answer — offline, or blocked by the browser.',
       pkg_status: 'HTTP {code}',
       pkg_summary: '{total} names · {exists} exist · {missing} missing · {unknown} unchecked',
+      pkg_sum_total: '{total} names',
+      pkg_sum_exists: '{n} exist',
+      pkg_sum_missing: '{n} missing',
+      pkg_sum_unknown: '{n} unchecked',
+      pkg_sum_placeholder: '{n} placeholders',
+      pkg_placeholder: 'empty placeholder',
+      pkg_placeholder_note: 'This name is only parked on npm as an empty 0.0.1-security package. There is no real package behind it.',
       pkg_open: 'open in the registry',
       note1_t: 'What could not be checked is not called a pass',
       note1_b: 'Docker Hub refuses requests from other origins, so image names always show up as “cannot check” here. So does anything while you are offline. For images, CDN tags and links in one run, use moya scan . in a terminal or attach moya to GitHub Actions. The repository README has a 30-second setup.',
@@ -1496,7 +1522,7 @@
     if (!snippet) return '';
     var dict = TEXT[state.lang] || TEXT.ko;
     return snippet.split(', ').map(function (name) {
-      var key = HIDDEN_LABELS + name;
+      var key = HIDDEN_LABELS + name.replace(/[\s-]+/g, '_');
       return dict[key] !== undefined ? dict[key] : name;
     }).join(', ');
   }
@@ -1698,23 +1724,23 @@
     var summaryBox = document.querySelector('#pkg-results .summary');
     if (!summaryBox) return;
     summaryBox.textContent = '';
-    var counts = { exists: 0, missing: 0, unknown: 0, pending: 0 };
+    var counts = { exists: 0, missing: 0, unknown: 0, pending: 0, placeholder: 0 };
     state.pkg.results.forEach(function (result) {
       if (!result) { counts.pending += 1; return; }
       if (result.state === 'exists') counts.exists += 1;
       else if (result.state === 'missing') counts.missing += 1;
+      else if (result.state === 'placeholder') counts.placeholder += 1;
       else counts.unknown += 1;
     });
     var total = state.pkg.items.length;
     var number = el('span', 'summary-num', String(counts.exists));
-    number.setAttribute('data-tone', counts.missing > 0 ? 'hit' : 'clean');
+    number.setAttribute('data-tone', counts.missing > 0 || counts.placeholder > 0 ? 'hit' : 'clean');
     summaryBox.appendChild(number);
-    summaryBox.appendChild(el('span', 'summary-text', t('pkg_summary', {
-      total: total,
-      exists: counts.exists,
-      missing: counts.missing,
-      unknown: counts.unknown
-    })));
+    var pieces = [t('pkg_sum_total', { total: total }), t('pkg_sum_exists', { n: counts.exists })];
+    if (counts.placeholder) pieces.push(t('pkg_sum_placeholder', { n: counts.placeholder }));
+    pieces.push(t('pkg_sum_missing', { n: counts.missing }));
+    pieces.push(t('pkg_sum_unknown', { n: counts.unknown }));
+    summaryBox.appendChild(el('span', 'summary-text', pieces.join(' · ')));
     var meta = el('span', 'summary-meta', state.pkg.mode && state.pkg.mode !== 'auto' ? state.pkg.mode.toUpperCase() : t('k_auto'));
     summaryBox.appendChild(meta);
   }
@@ -1727,6 +1753,9 @@
     if (result.state === 'exists') {
       row.status.textContent = t('pkg_exists');
       row.status.setAttribute('data-state', 'exists');
+    } else if (result.state === 'placeholder') {
+      row.status.textContent = t('pkg_placeholder');
+      row.status.setAttribute('data-state', 'unknown');
     } else if (result.state === 'missing') {
       row.status.textContent = t('pkg_missing');
       row.status.setAttribute('data-state', 'missing');
@@ -1779,6 +1808,23 @@
       return;
     }
 
+    if (result.state === 'placeholder') {
+      row.note.appendChild(el('span', 'pkg-warn', t('pkg_placeholder_note')));
+      if (result.hints && result.hints.length) {
+        row.note.appendChild(document.createTextNode(' '));
+        row.note.appendChild(document.createTextNode(t('pkg_hint', { name: result.hints.join(', ') })));
+      }
+      if (result.url) {
+        row.note.appendChild(document.createTextNode(' '));
+        var emptyLink = el('a', null, t('pkg_open'));
+        emptyLink.setAttribute('href', result.url);
+        emptyLink.setAttribute('target', '_blank');
+        emptyLink.setAttribute('rel', 'noopener noreferrer');
+        row.note.appendChild(emptyLink);
+      }
+      return;
+    }
+
     if (result.state === 'cannot') {
       row.note.appendChild(document.createTextNode(t('pkg_docker')));
       return;
@@ -1819,28 +1865,35 @@
   }
 
   function checkNpm(name, deep) {
-    var url = H + '//registry.npmjs.org/' + encodeURI(name) + '/latest';
+    if (!NPM_NAME.test(name)) return Promise.resolve({ state: 'invalid' });
+    var url = deep
+      ? registryRoot(name)
+      : H + '//registry.npmjs.org/' + encodeURI(name) + '/latest';
     return request(url).then(function (response) {
       if (response.failed) return { state: 'error', reason: 'network' };
       if (response.status === 200) {
         var data = parseJson(response.body) || {};
+        var tags = data['dist-tags'] || {};
+        var version = data.version || tags.latest || '';
+        var description = data.description || '';
+        var url = H + '//www.npmjs.com/package/' + encodeURI(name);
+        // npm itself parks a squatted name as 0.0.1-security; it answers 200
+        // but there is no package behind it.
+        if (version === '0.0.1-security' || /security holding package/i.test(description)) {
+          return { state: 'placeholder', version: version, summary: description, url: url, hints: ENGINE.suggest(name, 'npm') };
+        }
         return {
           state: 'exists',
-          version: data.version || '',
-          summary: data.description || '',
+          version: version,
+          summary: description,
           deprecated: Boolean(data.deprecated),
-          url: H + '//www.npmjs.com/package/' + encodeURI(name)
+          url: url
         };
       }
       if (response.status === 404) {
-        if (!deep) {
-          // A package can exist without a "latest" tag; ask once more before
-          // telling anyone the name is not there.
-          return checkNpm(name, true).then(function (second) {
-            if (second.state === 'exists') return second;
-            return { state: 'missing', hints: ENGINE.suggest(name, 'npm') };
-          });
-        }
+        // A package can exist without a "latest" tag, so ask for the package
+        // itself once more before telling anyone the name is not there.
+        if (!deep) return checkNpm(name, true);
         return { state: 'missing', hints: ENGINE.suggest(name, 'npm') };
       }
       if (response.status === 429) return { state: 'error', reason: 'ratelimit' };
@@ -1853,6 +1906,7 @@
   }
 
   function checkPypi(name, importName) {
+    if (!PYPI_NAME.test(name)) return Promise.resolve({ state: 'invalid' });
     var url = H + '//pypi.org/pypi/' + encodeURIComponent(name) + '/json';
     return request(url).then(function (response) {
       if (response.failed) return { state: 'error', reason: 'network' };
@@ -1876,9 +1930,7 @@
   }
 
   function checkGithub(name) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name)) {
-      return Promise.resolve({ state: 'invalid' });
-    }
+    if (!GITHUB_NAME.test(name)) return Promise.resolve({ state: 'invalid' });
     var url = H + '//api.github.com/repos/' + name;
     return request(url).then(function (response) {
       if (response.failed) return { state: 'error', reason: 'network' };
