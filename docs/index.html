@@ -1221,6 +1221,9 @@
       summary_hit: '{n}개 검사에서 문제를 찾았습니다',
       summary_clean: '8개 검사 모두 이상 없음',
       summary_meta: '{lines}줄 · 위험 {risks}건',
+      unit_lines: '{n}줄',
+      unit_chars: '{n}자',
+      summary_risks: '위험 {n}건',
       det_hit: '{n}건',
       det_clean: '이상 없음',
       line_at: '{n}번째 줄',
@@ -1237,6 +1240,7 @@
       k_sample_req: 'requirements 예시',
       k_empty: '붙여 넣고 검사하기를 누르면, 이름마다 실제로 있는지 레지스트리에 물어봅니다.',
       k_count: '{n}개',
+      k_count_one: '{n}개',
       k_none: '읽을 수 있는 패키지 이름이 없습니다. 한 줄에 하나씩, 또는 package.json을 그대로 붙여 넣어 주세요.',
       k_too_many: '이름이 너무 많습니다. 앞에서 {n}개만 확인했습니다.',
       pkg_pending: '확인 중…',
@@ -1351,6 +1355,12 @@
       summary_hit: '{n} of 8 checks found something',
       summary_clean: 'All 8 checks came back clean',
       summary_meta: '{lines} lines · {risks} risks',
+      unit_lines: '{n} lines',
+      unit_lines_one: '{n} line',
+      unit_chars: '{n} chars',
+      unit_chars_one: '{n} char',
+      summary_risks: '{n} risks',
+      summary_risks_one: '{n} risk',
       det_hit: '{n} found',
       det_clean: 'clean',
       line_at: 'line {n}',
@@ -1367,6 +1377,7 @@
       k_sample_req: 'requirements sample',
       k_empty: 'Paste a list and press Check. Each name is asked about at the real registry.',
       k_count: '{n} names',
+      k_count_one: '{n} name',
       k_none: 'No package names I could read. Put one per line, or paste the whole package.json.',
       k_too_many: 'That is a lot of names. Checked the first {n}.',
       pkg_pending: 'checking…',
@@ -1391,9 +1402,11 @@
       pkg_summary: '{total} names · {exists} exist · {missing} missing · {unknown} unchecked',
       pkg_sum_total: '{total} names',
       pkg_sum_exists: '{n} exist',
+      pkg_sum_exists_one: '{n} exists',
       pkg_sum_missing: '{n} missing',
       pkg_sum_unknown: '{n} unchecked',
       pkg_sum_placeholder: '{n} placeholders',
+      pkg_sum_placeholder_one: '{n} placeholder',
       pkg_placeholder: 'empty placeholder',
       pkg_placeholder_note: 'This name is only parked on npm as an empty 0.0.1-security package. There is no real package behind it.',
       pkg_found_pypi: 'found on PyPI',
@@ -1504,6 +1517,12 @@
     return value.replace(/\{(\w+)\}/g, function (whole, name) {
       return vars[name] === undefined ? whole : String(vars[name]);
     });
+  }
+
+  function unit(key, n) {
+    var dict = TEXT[state.lang] || TEXT.ko;
+    if (n === 1 && dict[key + '_one'] !== undefined) return t(key + '_one', { n: n });
+    return t(key, { n: n });
   }
 
   function el(tag, className, text) {
@@ -1620,7 +1639,7 @@
     number.setAttribute('data-tone', hitGroups > 0 ? 'hit' : 'clean');
     summary.appendChild(number);
     summary.appendChild(el('span', 'summary-text', hitGroups > 0 ? t('summary_hit', { n: hitGroups }) : t('summary_clean')));
-    summary.appendChild(el('span', 'summary-meta', t('summary_meta', { lines: lines, risks: findings.length })));
+    summary.appendChild(el('span', 'summary-meta', unit('unit_lines', lines) + ' · ' + unit('summary_risks', findings.length)));
     host.appendChild(summary);
 
     var list = el('ul', 'detectors');
@@ -1659,6 +1678,7 @@
       }
       var advice = el('p', 'finding-advice');
       advice.appendChild(el('b', null, t('advice_label')));
+      advice.appendChild(document.createTextNode(' '));
       advice.appendChild(document.createTextNode(adviceFor(finding)));
       article.appendChild(advice);
       findingsBox.appendChild(article);
@@ -1747,8 +1767,8 @@
     var number = el('span', 'summary-num', String(counts.exists));
     number.setAttribute('data-tone', counts.missing > 0 || counts.placeholder > 0 ? 'hit' : 'clean');
     summaryBox.appendChild(number);
-    var pieces = [t('pkg_sum_total', { total: total }), t('pkg_sum_exists', { n: counts.exists })];
-    if (counts.placeholder) pieces.push(t('pkg_sum_placeholder', { n: counts.placeholder }));
+    var pieces = [t('pkg_sum_total', { total: total }), unit('pkg_sum_exists', counts.exists)];
+    if (counts.placeholder) pieces.push(unit('pkg_sum_placeholder', counts.placeholder));
     pieces.push(t('pkg_sum_missing', { n: counts.missing }));
     pieces.push(t('pkg_sum_unknown', { n: counts.unknown }));
     summaryBox.appendChild(el('span', 'summary-text', pieces.join(' · ')));
@@ -2063,11 +2083,11 @@
     if (promptInput) {
       var text = promptInput.value;
       var lines = text ? text.split('\n').length : 0;
-      $('prompt-count').textContent = text ? t('count_prompt', { lines: lines, chars: text.length }) : '';
+      $('prompt-count').textContent = text ? unit('unit_lines', lines) + ' · ' + unit('unit_chars', text.length) : '';
     }
     if (pkgInput) {
       var list = pkgInput.value.split('\n').filter(function (line) { return line.trim(); }).length;
-      $('pkg-count').textContent = list ? t('k_count', { n: list }) : '';
+      $('pkg-count').textContent = list ? unit('k_count', list) : '';
     }
   }
 
