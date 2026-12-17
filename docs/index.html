@@ -1263,6 +1263,9 @@
       pkg_sum_placeholder: '자리만 {n}',
       pkg_placeholder: '자리만 있음',
       pkg_placeholder_note: 'npm에 이름만 자리 잡혀 있고 내용이 없는 빈 패키지입니다(0.0.1-security). 실제로 쓸 수 있는 패키지가 아닙니다.',
+      pkg_found_pypi: 'PyPI에서 찾았습니다',
+      pkg_found_npm: 'npm에서만 찾았습니다',
+      pkg_found_both: 'npm과 PyPI 둘 다 있습니다',
       pkg_open: '레지스트리에서 보기',
       note1_t: '확인 못 한 것은 통과로 처리하지 않습니다',
       note1_b: 'Docker Hub은 다른 출처에서의 요청을 막아 두어서, 이미지 이름은 여기서 늘 “확인 못 함”으로 나옵니다. 오프라인이거나 응답이 없을 때도 마찬가지입니다. 이미지·CDN 태그·링크까지 한 번에 보려면 터미널에서 moya scan . 을 돌리거나 GitHub Actions에 moya를 붙이세요. 저장소 README에 30초 설정이 있습니다.',
@@ -1390,6 +1393,9 @@
       pkg_sum_placeholder: '{n} placeholders',
       pkg_placeholder: 'empty placeholder',
       pkg_placeholder_note: 'This name is only parked on npm as an empty 0.0.1-security package. There is no real package behind it.',
+      pkg_found_pypi: 'found on PyPI',
+      pkg_found_npm: 'found on npm only',
+      pkg_found_both: 'on npm and PyPI',
       pkg_open: 'open in the registry',
       note1_t: 'What could not be checked is not called a pass',
       note1_b: 'Docker Hub refuses requests from other origins, so image names always show up as “cannot check” here. So does anything while you are offline. For images, CDN tags and links in one run, use moya scan . in a terminal or attach moya to GitHub Actions. The repository README has a 30-second setup.',
@@ -1711,7 +1717,7 @@
       row.appendChild(status);
       row.appendChild(note);
       list.appendChild(row);
-      pkgRows.push({ status: status, note: note, item: item });
+      pkgRows.push({ status: status, note: note, item: item, eco: eco });
     });
     updatePkgSummary();
     for (var i = 0; i < state.pkg.items.length; i++) {
@@ -1768,6 +1774,9 @@
     }
 
     var parts = [];
+    if (result.foundIn && row.eco) {
+      row.eco.textContent = result.foundIn === 'both' ? 'npm + PyPI' : (result.foundIn === 'pypi' ? 'PyPI' : 'npm');
+    }
     if (result.state === 'exists') {
       if (result.version) parts.push(t('pkg_latest', { v: result.version }));
       if (result.summary) parts.push(result.summary.slice(0, 90));
@@ -1776,6 +1785,9 @@
       if (row.item.note && row.item.eco === 'pypi') {
         parts.push(t('pkg_rename', { name: row.item.note, dist: row.item.name }));
       }
+      if (result.foundIn === 'pypi') parts.push(t('pkg_found_pypi'));
+      if (result.foundIn === 'npm') parts.push(t('pkg_found_npm'));
+      if (result.foundIn === 'both') parts.push(t('pkg_found_both'));
       if (parts.length) row.note.appendChild(document.createTextNode(parts.join(' · ')));
       if (result.deprecated) {
         row.note.appendChild(document.createTextNode(' '));
@@ -1957,20 +1969,32 @@
     if (item.eco === 'npm') return checkNpm(item.name, false);
     if (item.eco === 'pypi') return checkPypi(item.name, item.note);
     if (item.eco === 'github') return checkGithub(item.name);
-    // A bare name could belong to either registry: ask npm first, then PyPI.
-    return checkNpm(item.name, false).then(function (npm) {
-      if (npm.state !== 'missing') return npm;
-      var alias = item.name;
-      return checkPypi(alias, '').then(function (pypi) {
-        if (pypi.state === 'exists') {
-          pypi.alsoTried = false;
-          return pypi;
-        }
-        var result = { state: 'missing', hints: npm.hints && npm.hints.length ? npm.hints : (pypi.hints || []) };
-        result.alsoTried = true;
-        result.note = t('pkg_missing_note');
-        return result;
-      });
+    // A bare name could belong to either registry, so ask both and say which
+    // one answered. Calling "npm" for a Python name would be a wrong answer.
+    return Promise.all([
+      checkNpm(item.name, false),
+      checkPypi(item.name, '')
+    ]).then(function (pair) {
+      var npm = pair[0];
+      var pypi = pair[1];
+      var npmExists = npm.state === 'exists';
+      var pypiExists = pypi.state === 'exists';
+      if (npmExists && pypiExists) {
+        return { state: 'exists', foundIn: 'both', version: pypi.version, summary: pypi.summary, url: pypi.url };
+      }
+      if (pypiExists) {
+        return { state: 'exists', foundIn: 'pypi', version: pypi.version, summary: pypi.summary, url: pypi.url };
+      }
+      if (npmExists) {
+        npm.foundIn = 'npm';
+        return npm;
+      }
+      if (npm.state === 'placeholder') {
+        npm.foundIn = 'npm';
+        return npm;
+      }
+      var hints = (pypi.hints && pypi.hints.length) ? pypi.hints : (npm.hints || []);
+      return { state: 'missing', hints: hints, alsoTried: true };
     });
   }
 
