@@ -9,6 +9,10 @@ moya asks the CDN itself (a plain HTTP request, the same one the browser
 makes), so a wrong package *or* a wrong file path inside a real package is
 caught.  Only four well-known CDNs are recognised; anything else is left
 alone rather than guessed at.
+
+The page is walked **tag by tag** — splitting on ``>`` and reading attributes
+inside one short fragment — instead of running one big regular expression over
+the whole document, so a hostile page cannot make the scan quadratic.
 """
 
 from __future__ import annotations
@@ -25,20 +29,19 @@ CDN_HOSTS = (
     "cdnjs.cloudflare.com",
 )
 
-SCRIPT_SRC = re.compile(
-    r"""(?is)<script\b[^>]{0,4000}?\bsrc\s*=\s*(?P<quote>["'])(?P<url>.{0,2000}?)(?P=quote)"""
+#: One attribute inside one tag fragment.  Both bounds keep it linear.
+ATTRIBUTE = re.compile(
+    r"""(?is)\b(?:src|href)\s*=\s*(?P<quote>["'])(?P<url>[^"']{0,2000})(?P=quote)"""
 )
-LINK_HREF = re.compile(
-    r"""(?is)<link\b[^>]{0,4000}?\bhref\s*=\s*(?P<quote>["'])(?P<url>.{0,2000}?)(?P=quote)"""
-)
-LINK_REL = re.compile(r"""(?is)\brel\s*=\s*(?P<quote>["'])(?P<rel>.{0,200}?)(?P=quote)""")
-
-#: A page with more tags than this is not a hand-written page any more; the
-#: cap keeps a hostile file from making the scan slow.
-MAX_TAGS_PER_FILE = 2000
+REL_ATTRIBUTE = re.compile(r"""(?is)\brel\s*=\s*(?P<quote>["'])(?P<rel>[^"']{0,200})(?P=quote)""")
 
 STYLE_REL = ("stylesheet", "preload", "prefetch", "modulepreload", "icon", "manifest")
 PACKAGE_VERSION = re.compile(r"^(?P<name>@?[^@/]+(?:/[^@/]+)?)(?:@(?P<version>[^/]+))?$")
+
+#: A tag longer than this is not a tag any more: skip it instead of scanning it.
+MAX_TAG_CHARS = 4000
+#: A page with more tags than this is not hand-written; stop after the cap.
+MAX_TAGS_PER_FILE = 2000
 
 
 def cdn_host(url: str) -> str:
@@ -102,51 +105,60 @@ def cdn_package(url: str) -> tuple[str, str] | None:
     return "npm", name
 
 
-def _targets_from_regex(text: str, rel_path: str, pattern: re.Pattern[str], kind: str) -> list[Target]:
+def _tags(text: str):
+    """Yield ``(offset, fragment)`` for each ``<script`` / ``<link`` element.
+
+    Splitting on ``>`` is linear; the attribute regex then only ever runs on
+    one short tag instead of on the whole document.
+    """
+
+    position = 0
+    for chunk in text.split(">"):
+        start = position
+        position += len(chunk) + 1
+        if len(chunk) > MAX_TAG_CHARS:
+            continue
+        lowered = chunk.lower()
+        script = lowered.find("<script")
+        link = lowered.find("<link")
+        index = min((value for value in (script, link) if value >= 0), default=-1)
+        if index < 0:
+            continue
+        yield start + index, chunk[index:]
+
+
+def cdn_targets(text: str, rel_path: str) -> list[Target]:
+    """CDN tags in one HTML file, each with its line number."""
+
     targets: list[Target] = []
-    for match in pattern.finditer(text):
+    seen: set[tuple[str, int]] = set()
+    line = 1
+    cursor = 0
+
+    for offset, fragment in _tags(text):
+        if len(targets) >= MAX_TAGS_PER_FILE:
+            break
+        line += text.count("\n", cursor, offset)
+        cursor = offset
+
+        match = ATTRIBUTE.search(fragment)
+        if not match:
+            continue
         raw = match.group("url").strip()
         if not cdn_host(raw):
             continue
         url = normalise_url(raw)
         if not urllib.parse.urlsplit(url).path.strip("/"):
             continue
-        line = text.count("\n", 0, match.start()) + 1
-        targets.append(Target("cdn", url, rel_path, line, kind))
-        if len(targets) >= MAX_TAGS_PER_FILE:
-            break
-    return targets
-
-
-def cdn_targets(text: str, rel_path: str) -> list[Target]:
-    """CDN tags in one HTML file, each with its line number."""
-
-    targets = _targets_from_regex(text, rel_path, SCRIPT_SRC, "cdn-script")
-    for match in LINK_HREF.finditer(text):
-        if len(targets) >= MAX_TAGS_PER_FILE:
-            break
-        raw = match.group("url").strip()
-        if not cdn_host(raw):
-            continue
-        rel_match = LINK_REL.search(text, match.start(), match.end())
-        relation = rel_match.group("rel").lower() if rel_match else ""
-        if any(word in relation.split() for word in STYLE_REL) or not relation:
-            url = normalise_url(raw)
-            if not urllib.parse.urlsplit(url).path.strip("/"):
-                continue
-            line = text.count("\n", 0, match.start()) + 1
-            targets.append(Target("cdn", url, rel_path, line, "cdn-style"))
-
-    seen: set[tuple[str, int]] = set()
-    unique: list[Target] = []
-    for target in targets:
-        key = (target.name, target.line)
+        kind = "cdn-script" if fragment.lstrip().lower().startswith("<script") else "cdn-style"
+        key = (url, line)
         if key in seen:
             continue
         seen.add(key)
-        unique.append(target)
-    unique.sort(key=lambda target: (target.line, target.name))
-    return unique
+        targets.append(Target("cdn", url, rel_path, line, kind))
+
+    targets.sort(key=lambda target: (target.line, target.name))
+    return targets
 
 
 def scan_cdn(root: str, files: list[str]) -> list[Target]:

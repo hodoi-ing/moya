@@ -82,8 +82,12 @@ SENSITIVE = re.compile(
     r")"
 )
 
-MD_IMAGE = re.compile(r"!\[[^\]]{0,200}\]\(\s*(?P<url>https?://[^)\s]{1,2000})\s*\)")
-HTML_IMAGE = re.compile(r"(?is)<img\b[^>]{0,4000}?\bsrc\s*=\s*(?P<q>[\"'])(?P<url>[^\"']{1,2000})(?P=q)")
+MD_IMAGE = re.compile(r"!\[[^\]\n]{0,200}\]\(\s*(?P<url>https?://[^)\s]{1,2000})\s*\)")
+HTML_IMAGE = re.compile(r"""(?is)<img\b[^>]{0,2000}?\bsrc\s*=\s*(?P<q>["'])(?P<url>[^"']{1,2000})(?P=q)""")
+
+#: A line longer than this is not a prompt line any more; the image check is
+#: skipped for it instead of scanning 200 KB of markup.
+MAX_IMAGE_LINE = 8000
 PLACEHOLDER = re.compile(r"(\{\{?[^}\n]{0,40}\}?\}|\$\{?[A-Za-z_][\w.]{0,40}\}?|%s|<[a-z_]{1,20}>)")
 
 #: Phrases that try to take the assistant away from its owner.
@@ -375,6 +379,8 @@ def exfiltration(text: str, path: str = "") -> list[RiskFinding]:
                 )
                 continue
 
+        if len(line) > MAX_IMAGE_LINE or ("![" not in line and "<img" not in line.lower()):
+            continue
         for match in list(MD_IMAGE.finditer(line)) + list(HTML_IMAGE.finditer(line)):
             url = match.group("url")
             if "?" not in url:
