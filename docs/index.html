@@ -1284,6 +1284,8 @@
       pkg_found_npm: 'npm에서만 찾았습니다',
       pkg_found_both: 'npm과 PyPI 둘 다 있습니다',
       pkg_open: '레지스트리에서 보기',
+      pkg_elapsed: '{seconds}초',
+      pkg_cache_hits: '캐시 적중 {n}건',
       note1_t: '확인 못 한 것은 통과로 처리하지 않습니다',
       note1_b: 'Docker Hub은 다른 출처에서의 요청을 막아 두어서, 이미지 이름은 여기서 늘 “확인 못 함”으로 나옵니다. 오프라인이거나 응답이 없을 때도 마찬가지입니다. 이미지·CDN 태그·링크까지 한 번에 보려면 터미널에서 moya scan . 을 돌리거나 GitHub Actions에 moya를 붙이세요. 저장소 README에 30초 설정이 있습니다.',
       note2_t: '이름이 있다는 것과 안전하다는 것은 다릅니다',
@@ -1429,6 +1431,8 @@
       pkg_found_npm: 'found on npm only',
       pkg_found_both: 'on npm and PyPI',
       pkg_open: 'open in the registry',
+      pkg_elapsed: '{seconds}s',
+      pkg_cache_hits: '{n} from cache',
       note1_t: 'What could not be checked is not called a pass',
       note1_b: 'Docker Hub refuses requests from other origins, so image names always show up as “cannot check” here. So does anything while you are offline. For images, CDN tags and links in one run, use moya scan . in a terminal or attach moya to GitHub Actions. The repository README has a 30-second setup.',
       note2_t: 'Existing is not the same as safe',
@@ -1720,6 +1724,16 @@
 
   var pkgRows = [];
 
+  // Speed: at most PKG_CONCURRENCY requests are in flight at once, the same
+  // name is asked about only once, and a name checked earlier in this page
+  // session is answered from memory until the tab is closed.
+  var PKG_CONCURRENCY = 8;
+  var PKG_CACHE_LIMIT = 600;
+  var pkgResults = new Map();   // eco|name|note -> a finished verify() result
+  var pkgHttp = new Map();      // url -> { status, body, failed }
+  var pkgInflight = new Map();  // url -> promise of the same answer
+  var pkgToken = null;
+
   function ecoLabel(eco) {
     if (eco === 'guess') return t('pkg_guess');
     if (eco === 'pypi') return 'PyPI';
@@ -1804,7 +1818,17 @@
     pieces.push(t('pkg_sum_missing', { n: counts.missing }));
     pieces.push(t('pkg_sum_unknown', { n: counts.unknown }));
     var countsLine = document.querySelector('#pkg-results .summary-counts');
-    if (countsLine) countsLine.textContent = pieces.join(' · ');
+    if (countsLine) {
+      var line = pieces.slice();
+      if (state.pkg.elapsedMs !== null && state.pkg.elapsedMs !== undefined) {
+        var seconds = state.pkg.elapsedMs < 10000
+          ? (state.pkg.elapsedMs / 1000).toFixed(2)
+          : (state.pkg.elapsedMs / 1000).toFixed(1);
+        line.push(t('pkg_elapsed', { seconds: seconds }));
+        if (state.pkg.cacheHits) line.push(t('pkg_cache_hits', { n: state.pkg.cacheHits }));
+      }
+      countsLine.textContent = line.join(' · ');
+    }
   }
 
   function paintRow(index) {
@@ -1910,6 +1934,8 @@
   }
 
   function request(url) {
+    if (pkgHttp.has(url)) return Promise.resolve(pkgHttp.get(url));
+    if (pkgInflight.has(url)) return pkgInflight.get(url);
     var options = { headers: { Accept: 'application/json' } };
     var timer = null;
     if (typeof AbortController !== 'undefined') {
@@ -1917,7 +1943,7 @@
       options.signal = controller.signal;
       timer = setTimeout(function () { controller.abort(); }, 9000);
     }
-    return fetch(url, options).then(function (response) {
+    var pending = fetch(url, options).then(function (response) {
       return response.text().then(function (body) {
         if (timer) clearTimeout(timer);
         return { status: response.status, body: body };
@@ -1925,7 +1951,13 @@
     }).catch(function (error) {
       if (timer) clearTimeout(timer);
       return { status: 0, body: '', failed: true };
+    }).then(function (result) {
+      pkgInflight.delete(url);
+      if (pkgHttp.size < PKG_CACHE_LIMIT) pkgHttp.set(url, result);
+      return result;
     });
+    pkgInflight.set(url, pending);
+    return pending;
   }
 
   function parseJson(body) {
@@ -2020,7 +2052,38 @@
     });
   }
 
-  function verify(item) {
+  function verifyKey(item) {
+    return item.eco + '|' + String(item.name).toLowerCase() + '|' + (item.note || '');
+  }
+
+  function cloneResult(result) {
+    var copy = {};
+    for (var key in result) {
+      if (Object.prototype.hasOwnProperty.call(result, key)) {
+        copy[key] = Array.isArray(result[key]) ? result[key].slice() : result[key];
+      }
+    }
+    return copy;
+  }
+
+  function verify(item, stats) {
+    var key = verifyKey(item);
+    if (pkgResults.has(key)) {
+      if (stats) stats.cacheHits += 1;
+      return Promise.resolve(cloneResult(pkgResults.get(key)));
+    }
+    return verifyUncached(item).then(function (result) {
+      // A network or rate-limit failure might pass on the next try: never cache it.
+      if (result.state !== 'error' && pkgResults.size < PKG_CACHE_LIMIT) {
+        pkgResults.set(key, cloneResult(result));
+      }
+      return result;
+    }, function () {
+      return { state: 'error', reason: 'network' };
+    });
+  }
+
+  function verifyUncached(item) {
     if (item.eco === 'docker') return Promise.resolve({ state: 'cannot', reason: 'docker' });
     if (item.eco === 'npm') return checkNpm(item.name, false);
     if (item.eco === 'pypi') return checkPypi(item.name, item.note);
@@ -2076,7 +2139,9 @@
       items = items.slice(0, MAX_ITEMS);
       cut = true;
     }
-    state.pkg = { items: items, results: items.map(function () { return null; }), mode: mode };
+    state.pkg = { items: items, results: items.map(function () { return null; }), mode: mode, cacheHits: 0, elapsedMs: null };
+    var run = state.pkg;
+    pkgToken = run;
     renderPackages();
     if (cut) {
       $('pkg-results').appendChild(el('p', 'empty', t('k_too_many', { n: MAX_ITEMS })));
@@ -2084,24 +2149,33 @@
 
     state.running = true;
     $('run-pkg').disabled = true;
-    var index = 0;
-    function next() {
-      if (index >= items.length) {
-        state.running = false;
-        $('run-pkg').disabled = false;
+    var startedAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    var position = 0;
+    var poolSize = Math.min(PKG_CONCURRENCY, items.length);
+
+    function worker() {
+      if (pkgToken !== run || position >= items.length) return Promise.resolve();
+      var index = position;
+      position += 1;
+      return verify(items[index], run).then(function (result) {
+        if (pkgToken !== run) return;
+        run.results[index] = result;
+        paintRow(index);
         updatePkgSummary();
-        return Promise.resolve();
-      }
-      var position = index;
-      index += 1;
-      return verify(items[position]).then(function (result) {
-        state.pkg.results[position] = result;
-        paintRow(position);
-        updatePkgSummary();
-        return next();
+        return worker();
       });
     }
-    next();
+
+    var workers = [];
+    for (var w = 0; w < poolSize; w++) workers.push(worker());
+    return Promise.all(workers).then(function () {
+      if (pkgToken !== run) return;
+      var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      run.elapsedMs = Math.max(0, now - startedAt);
+      state.running = false;
+      $('run-pkg').disabled = false;
+      updatePkgSummary();
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -2207,6 +2281,9 @@
     });
     $('clear-pkg').addEventListener('click', function () {
       $('pkg-input').value = '';
+      pkgToken = null;
+      state.running = false;
+      $('run-pkg').disabled = false;
       state.pkg = null;
       $('pkg-results').textContent = '';
       $('pkg-results').appendChild(el('p', 'empty', t('k_empty')));

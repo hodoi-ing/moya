@@ -78,7 +78,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: hodoi-ing/moya@v0.2.0
+      - uses: hodoi-ing/moya@v0.2.1
 ```
 
 **5.** Click **Commit changes…**, then **Commit changes** again.
@@ -136,7 +136,7 @@ Real output from a small project where an AI invented names in a package file, a
 workflow:
 
 ```text
-moya v0.2.0 · 모야 — is everything in this repo real?
+moya v0.2.1 · 모야 — is everything in this repo real?
 checking . · 6 files
 
 ❌ Not found — most likely invented by an AI. Do not install it.
@@ -214,9 +214,36 @@ moya --format github  # ::error file=package.json,line=6::… annotations on the
 | `--strict` | also fail when a name could not be checked (offline, rate limit) |
 | `--timeout SECONDS`, `--jobs N` | per-request timeout (10, max 60) and parallel checks (8) |
 | `--quiet` | print only the summary line |
+| `--no-cache` | ignore the local TTL cache and ask every registry again (also `MOYA_NO_CACHE=1`) |
+| `--clear-cache` | delete `~/.cache/moya/cache.json` before scanning |
 
 The checks run in this order: `manifests`, `imports`, `docs`, `workflows`, `docker`, `cdn`, `prompts`, and `urls`
 only with `--check-urls`. `moya prompt` runs the `prompts` checks on text that is not in a file yet.
+
+---
+
+## Speed: parallel lookups and the local cache
+
+- **Parallel** — npm, PyPI, GitHub, Docker Hub and URL checks run on a bounded thread pool (`--jobs`, default 8,
+  max 64) instead of one after another.
+- **One request per name** — a package or link that appears in several files is merged by name before anything is
+  sent, and the report is sorted by file, line and name afterwards so the order never depends on which answer
+  arrived first.
+- **Local TTL cache** — a found or missing result is remembered for one hour in `~/.cache/moya/cache.json`
+  (`$XDG_CACHE_HOME` and `$MOYA_CACHE_FILE` are respected). Timeouts, rate limits and other `unknown` answers are
+  never cached. The file is written atomically with private permissions (`0600`), symlinks are refused, corrupt
+  JSON falls back to an empty cache, and no token is ever stored. The second run of the same folder usually
+  finishes in a few hundredths of a second:
+
+  ```text
+  ✅ 12 checks · no problems · 0.03s · 12 from cache
+  ```
+
+  Use `--no-cache` to ask the registries again without reading or writing the cache, or `--clear-cache` to delete
+  it first. `--json` reports `summary.elapsed_ms` and `summary.cache_hits` in addition to `elapsed_seconds`.
+- **Browser checker** — the zero-install page at <https://hodoi-ing.github.io/moya/> checks up to 8 names at once,
+  removes duplicates, keeps answers in memory for the rest of the tab session (checking the same list again is
+  instant) and shows the elapsed time and cache hits.
 
 ---
 
@@ -308,7 +335,7 @@ cat prompt.md | moya prompt -   # or through a pipe
 ```
 
 ```text
-moya v0.2.0 · moya prompt — is this text safe to paste into an AI?
+moya v0.2.1 · moya prompt — is this text safe to paste into an AI?
 checking the text you gave me · 12 lines
 
 ❌ Dangerous pattern found — do not paste this.
@@ -354,7 +381,7 @@ moya adds one short block between `<!-- moya:begin -->` and `<!-- moya:end -->`,
 twice changes nothing, and a file that already has rules of its own keeps every word:
 
 ```text
-moya v0.2.0 · moya init — teach your AI assistant to check names
+moya v0.2.1 · moya init — teach your AI assistant to check names
 target: all
 
   ✅ created AGENTS.md
@@ -402,7 +429,7 @@ waiting for you to run anything.
 ## The GitHub Action, in full
 
 ```yaml
-- uses: hodoi-ing/moya@v0.2.0
+- uses: hodoi-ing/moya@v0.2.1
   with:
     path: "."              # folder to check
     lang: "ko"             # en (default) or ko
@@ -593,7 +620,7 @@ AI가 코드를 써 주면 그럴듯해 보이지만, 없는 패키지 이름·�
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.2.0
+         - uses: hodoi-ing/moya@v0.2.1
    ```
 
 5. **Actions** 탭에서 **moya**를 엽니다. ✅면 안전, ❌면 **Summary** 화면의 표나 로그에 파일·줄 번호와 함께

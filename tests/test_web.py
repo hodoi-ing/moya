@@ -76,6 +76,39 @@ class ScanTests(unittest.TestCase):
         self.assertNotRegex(lowered, r"@import")
 
 
+class SpeedTests(unittest.TestCase):
+    """Tab 2 checks up to eight names at once, asks duplicates once and remembers answers."""
+
+    def test_concurrency_pool_is_capped_at_eight(self):
+        text = page()
+        self.assertIn("var PKG_CONCURRENCY = 8;", text)
+        self.assertIn("Math.min(PKG_CONCURRENCY, items.length)", text)
+        self.assertIn("Promise.all(workers)", text)
+
+    def test_session_memory_cache_is_used(self):
+        text = page()
+        self.assertIn("var pkgResults = new Map();", text)
+        self.assertIn("var pkgHttp = new Map();", text)
+        self.assertIn("var pkgInflight = new Map();", text)
+        self.assertIn("pkgHttp.has(url)", text)
+        self.assertIn("pkgInflight.has(url)", text)
+        self.assertIn("pkgResults.has(key)", text)
+
+    def test_duplicate_targets_share_one_lookup(self):
+        text = page()
+        self.assertIn("function verifyKey(item)", text)
+        self.assertIn("function verifyUncached(item)", text)
+        # a network error is never cached, so the next try can succeed
+        self.assertIn("result.state !== 'error'", text)
+
+    def test_elapsed_time_and_cache_hits_are_shown_in_both_languages(self):
+        text = page()
+        self.assertGreaterEqual(text.count("pkg_elapsed:"), 2)
+        self.assertGreaterEqual(text.count("pkg_cache_hits:"), 2)
+        self.assertIn("elapsedMs", text)
+        self.assertIn("cacheHits", text)
+
+
 class SafetyTests(unittest.TestCase):
     """A pasted prompt is text, never markup."""
 

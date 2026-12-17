@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.1 — 2026-12-18
+
+Speed release: the same checks, still zero dependencies, far faster on every run after the first.
+
+### Speed
+
+- **Parallel lookups with bounded threads** — npm, PyPI, GitHub Actions, Docker Hub and URL checks already ran on a
+  thread pool; the worker count is now clamped to 1–64 whatever `--jobs` or the config says, and every result is
+  collected thread-safely before the report is built.
+- **De-duplication before any request** — duplicate targets are merged by a normalised identity (ecosystem, lowercase
+  name for registries/GitHub/Docker, exact address for URLs, plus tag). The same package in three files is asked
+  about once. Output stays deterministic: findings are sorted by file, line and name afterwards.
+- **Local TTL cache** — `~/.cache/moya/cache.json` (`$XDG_CACHE_HOME` and `$MOYA_CACHE_FILE` respected) remembers
+  found/missing answers for one hour so a repeated scan finishes in a fraction of a second. Unknowns (offline,
+  timeout, rate limit) are never cached. The file is written atomically (`0600`, folder `0700`), symlinked cache
+  files or folders are refused, corrupt JSON falls back to an empty cache, entries are bounded (5,000), and no
+  token is ever stored.
+- **`--no-cache`** — bypass the cache entirely (neither read nor write); also `$MOYA_NO_CACHE=1`.
+- **`--clear-cache`** — delete the cache file before scanning.
+- **Speed feedback** — the summary line shows elapsed time to two decimals when quick, plus the cache-hit count
+  (`· 12 from cache` / `· 캐시 적중 12건`). `--json` adds `summary.elapsed_ms` and `summary.cache_hits`.
+- **Browser checker (`docs/index.html`) tab 2** — up to 8 requests in flight (was one at a time), duplicate
+  targets removed, and a page-session `Map` cache (results, HTTP responses and in-flight requests) so checking the
+  same list again answers immediately. Elapsed time and cache hits are shown in Korean and English. Network errors
+  are never cached.
+
+### Tests
+
+- 338 unit tests (up from 308): TTL expiry, corrupt JSON, symlink and path-escape refusals, no-secret cache file,
+  parallel timing, de-duplication, deterministic order, `--no-cache` / `--clear-cache`, and the web checker's
+  concurrency pool and session cache.
+
 ## 0.2.0 — 2026-12-17
 
 Bigger than 0.1.0 in everything except dependencies: still zero.

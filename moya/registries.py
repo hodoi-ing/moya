@@ -251,13 +251,27 @@ class RegistryClient:
         user_agent: str = USER_AGENT,
         github_token: str | None = None,
         host_policy: HostPolicy | None = None,
+        cache=None,
     ) -> None:
         self.timeout = _clamp_timeout(timeout)
         self.user_agent = user_agent
         self.github_token = github_token
         self.host_policy = host_policy
+        #: Optional :class:`moya.cache.LocalCache` shared between runs on disk.
+        self.local_cache = cache
         self._cache: dict[tuple[str, str], RegistryResult] = {}
         self._lock = threading.Lock()
+
+    @property
+    def cache_hits(self) -> int:
+        """How many lookups were answered from the local TTL cache so far."""
+
+        return int(getattr(self.local_cache, "hits", 0) or 0)
+
+    def flush_cache(self) -> bool:
+        """Persist the local TTL cache (no-op when none is attached)."""
+
+        return bool(self.local_cache.save()) if self.local_cache is not None else False
 
     # -- plumbing ---------------------------------------------------------
 
@@ -295,9 +309,20 @@ class RegistryClient:
         with self._lock:
             if key in self._cache:
                 return self._cache[key]
+        local = self.local_cache
+        disk_key = f"{key[0]}:{key[1]}"
+        if local is not None:
+            stored = local.get(disk_key)
+            if stored is not None:
+                with self._lock:
+                    self._cache[key] = stored
+                return stored
         result = compute()
         with self._lock:
             self._cache[key] = result
+        if local is not None:
+            # put() ignores unknowns, timeouts and rate limits on its own.
+            local.put(disk_key, result)
         return result
 
     def _verdict(self, status: int | None, error: str, what: str) -> RegistryResult:

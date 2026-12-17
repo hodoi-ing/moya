@@ -44,7 +44,7 @@ moya는 프로젝트에 적힌 이름을 하나씩 실제 저장소에 물어보
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.2.0
+         - uses: hodoi-ing/moya@v0.2.1
    ```
 
 5. 아래로 내려 **Commit changes…** → **Commit changes**를 누릅니다.
@@ -140,6 +140,27 @@ moya --lang ko
 | `--format json` | 다른 프로그램이 읽기 좋은 형태 |
 | `--format github` | PR 파일에 빨간 줄로 표시 |
 | `--strict` | 확인하지 못한 항목도 실패로 처리 |
+| `--no-cache` | 로컬 캐시를 건너뛰고 레지스트리에 다시 묻기 (`MOYA_NO_CACHE=1`도 같음) |
+| `--clear-cache` | 검사 전에 `~/.cache/moya/cache.json` 지우기 |
+
+### 속도와 로컬 캐시
+
+- **병렬 조회** — npm·PyPI·GitHub·Docker Hub·링크 확인을 스레드 풀(`--jobs`, 기본 8, 최대 64)로 한꺼번에 돌립니다.
+- **이름마다 한 번만** — 여러 파일에 같은 패키지·링크가 나오면 이름 기준으로 하나로 합쳐 한 번만 묻고, 결과는
+  파일·줄·이름 순으로 정렬해 늘 같은 순서로 나옵니다.
+- **로컬 TTL 캐시** — 존재함/없음 결과를 `~/.cache/moya/cache.json`에 1시간 기억합니다(`$XDG_CACHE_HOME`,
+  `$MOYA_CACHE_FILE` 지원). 타임아웃·요청 제한처럼 확인하지 못한 결과는 저장하지 않습니다. 파일은 권한 `0600`,
+  폴더는 `0700`으로 원자적으로 쓰고, 심볼릭 링크는 거부하며, 깨진 JSON은 빈 캐시로 처리하고, 토큰은 저장하지
+  않습니다. 같은 폴더를 두 번째로 검사하면 보통 0.0x초에 끝납니다.
+
+  ```text
+  ✅ 검사 12건 · 문제 없음 · 0.03초 · 캐시 적중 12건
+  ```
+
+  캐시를 읽지도 쓰지도 않고 다시 확인하려면 `--no-cache`, 캐시부터 지우려면 `--clear-cache`를 씁니다.
+  `--json`에는 `summary.elapsed_ms`, `summary.cache_hits`가 함께 들어갑니다.
+- **브라우저 검사기** — 설치 없는 페이지(<https://hodoi-ing.github.io/moya/>)의 패키지 탭도 최대 8개 동시 조회,
+  중복 제거, 탭을 닫을 때까지 메모리 캐시로 재검사를 즉시 처리하고 걸린 시간과 캐시 적중 수를 보여 줍니다.
 
 같은 설정을 매번 치기 싫으면 `pyproject.toml`에 적어 둡니다.
 

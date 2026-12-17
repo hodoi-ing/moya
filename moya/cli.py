@@ -26,6 +26,7 @@ from . import agentfiles
 from . import cdn
 from . import mcp as mcp_server
 from . import similar
+from .cache import DEFAULT_TTL as CACHE_TTL, LocalCache
 from .containers import scan_containers
 from .messages import (
     LANGUAGES,
@@ -54,6 +55,8 @@ from .scanners import (
 SCAN_KINDS = ("manifests", "imports", "docs", "workflows", "docker", "cdn", "prompts", "urls")
 DEFAULT_KINDS = ("manifests", "imports", "docs", "workflows", "docker", "cdn", "prompts")
 FORMATS = ("text", "json", "github")
+#: Upper bound on worker threads, whatever --jobs or the config says.
+MAX_JOBS = 64
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +150,7 @@ class Report:
     ignored: int = 0
     scanned_nothing: bool = False
     strict: bool = False
+    cache_hits: int = 0
 
     @property
     def problems(self) -> list[Finding]:
@@ -176,6 +180,21 @@ def _ignored(target: Target, patterns: tuple[str, ...]) -> bool:
         if fnmatch(key, candidate) or fnmatch(name, candidate):
             return True
     return False
+
+
+def _target_key(target: Target) -> tuple[str, str, str]:
+    """One lookup identity per distinct name, so duplicates are asked once.
+
+    Package registries and GitHub are case-insensitive, so ``Express`` and
+    ``express`` share a lookup.  URLs keep their exact spelling (paths are
+    case-sensitive).
+    """
+
+    ecosystem = target.ecosystem
+    name = target.name
+    if ecosystem in ("npm", "pypi", "github", "docker"):
+        name = name.strip().lower()
+    return (ecosystem, name, target.tag)
 
 
 def _check_one(client: RegistryClient, ecosystem: str, name: str, tag: str = "") -> RegistryResult:
@@ -219,9 +238,6 @@ def collect_targets(
         targets += scan_urls(root, files)
     return targets
 
-def _target_key(target: Target) -> tuple[str, str, str]:
-    return (target.ecosystem, target.name, target.tag)
-
 
 def scan(
     root: str,
@@ -234,7 +250,14 @@ def scan(
     strict: bool = False,
     client: RegistryClient | None = None,
 ) -> Report:
-    """Scan ``root`` and return a report (no printing)."""
+    """Scan ``root`` and return a report (no printing).
+
+    Lookups run in parallel on a bounded thread pool.  Duplicate targets (the
+    same package or link mentioned in several files) are merged before any
+    request is made, and findings are sorted by file, line and name afterwards
+    so the output is the same on every run regardless of which answer came
+    back first.
+    """
 
     started = time.perf_counter()
     root = os.path.abspath(root)
@@ -247,9 +270,10 @@ def scan(
         groups.setdefault(_target_key(target), []).append(target)
 
     client = client or RegistryClient()
+    hits_before = int(getattr(client, "cache_hits", 0) or 0)
     results: dict[tuple[str, str, str], RegistryResult] = {}
     if groups:
-        workers = max(1, min(jobs, len(groups)))
+        workers = max(1, min(jobs, len(groups), MAX_JOBS))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {}
             for key in groups:
@@ -257,6 +281,10 @@ def scan(
                 futures[pool.submit(_check_one, client, ecosystem, name, tag)] = key
             for future, key in futures.items():
                 results[key] = future.result()
+    flush = getattr(client, "flush_cache", None)
+    if callable(flush):
+        flush()
+    hits_after = int(getattr(client, "cache_hits", 0) or 0)
 
     report = Report(
         root=root,
@@ -266,6 +294,7 @@ def scan(
         lang=lang,
         strict=strict,
         scanned_nothing=not groups,
+        cache_hits=max(0, hits_after - hits_before),
     )
     for key, occurrences in groups.items():
         result = results[key]
@@ -308,6 +337,7 @@ def _prepare(root: str) -> dict:
         "timeout": float(config.get("timeout") or 10),
         "jobs": int(config.get("jobs") or 8),
         "strict": bool(config.get("strict") or False),
+        "no_cache": bool(config.get("no_cache") or config.get("no-cache") or False),
     }
 
 
@@ -324,6 +354,10 @@ def run_check(
     timeout: float | None = None,
     token: str | None = None,
     client: RegistryClient | None = None,
+    no_cache: bool = False,
+    clear_cache: bool = False,
+    cache_path: str | None = None,
+    cache_ttl: float | None = None,
 ) -> Report:
     """Scan a folder exactly the way the command line would."""
 
@@ -338,9 +372,18 @@ def run_check(
     urls = settings["check_urls"] if check_urls is None else check_urls
     kinds = _only_kinds(only, bool(urls))
     github_token = token or os.environ.get("MOYA_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+
+    if clear_cache:
+        LocalCache(cache_path).clear()
+    env_no_cache = os.environ.get("MOYA_NO_CACHE", "").strip().lower() not in ("", "0", "false", "no")
+    use_cache = not (no_cache or settings["no_cache"] or env_no_cache)
+    local_cache = (
+        LocalCache(cache_path, ttl=cache_ttl if cache_ttl is not None else CACHE_TTL) if use_cache else None
+    )
     active_client = client or RegistryClient(
         timeout=timeout if timeout is not None else settings["timeout"],
         github_token=github_token,
+        cache=local_cache,
     )
     return scan(
         root,
@@ -480,11 +523,17 @@ def render_text(report: Report, *, quiet: bool = False) -> str:
     return "\n".join(line for line in lines if line is not None)
 
 
+def _seconds_text(value: float) -> str:
+    """``0.04`` for quick runs, ``12.3`` once seconds get long."""
+
+    return f"{value:.2f}" if value < 10 else f"{value:.1f}"
+
+
 def _summary_line(report: Report) -> str:
     lang = report.lang
-    elapsed = f"{report.elapsed:.1f}"
+    elapsed = _seconds_text(report.elapsed)
     if report.problems:
-        return "👉 " + text(
+        line = "👉 " + text(
             lang,
             "summary_problems",
             problems=len(report.problems),
@@ -492,15 +541,19 @@ def _summary_line(report: Report) -> str:
             checked=report.checked,
             elapsed=elapsed,
         )
-    if report.risks:
-        return text(lang, "summary_risks", risks=len(report.risks))
-    return "✅ " + text(
-        lang,
-        "summary_clean",
-        checked=report.checked,
-        files=report.files,
-        elapsed=elapsed,
-    )
+    elif report.risks:
+        line = text(lang, "summary_risks", risks=len(report.risks))
+    else:
+        line = "✅ " + text(
+            lang,
+            "summary_clean",
+            checked=report.checked,
+            files=report.files,
+            elapsed=elapsed,
+        )
+    if report.cache_hits:
+        line += text(lang, "summary_cache", hits=report.cache_hits)
+    return line
 
 
 def report_payload(report: Report) -> dict:
@@ -551,6 +604,8 @@ def report_payload(report: Report) -> dict:
             "risks": len(report.risks),
             "unknown": len(report.unknown),
             "elapsed_seconds": round(report.elapsed, 2),
+            "elapsed_ms": round(report.elapsed * 1000),
+            "cache_hits": report.cache_hits,
         },
         "problems": [entry(finding) for finding in report.problems],
         "risks": [risk_entry(risk) for risk in report.risks],
@@ -653,15 +708,16 @@ def render_step_summary(report: Report) -> str:
             )
 
     lines.append("")
-    lines.append(
-        text(
-            lang,
-            "summary_md_counts",
-            checked=report.checked,
-            files=report.files,
-            elapsed=f"{report.elapsed:.1f}",
-        )
+    counts_line = text(
+        lang,
+        "summary_md_counts",
+        checked=report.checked,
+        files=report.files,
+        elapsed=_seconds_text(report.elapsed),
     )
+    if report.cache_hits:
+        counts_line += text(lang, "summary_cache", hits=report.cache_hits)
+    lines.append(counts_line)
     if report.unknown:
         lines.append("")
         lines.append(text(lang, "summary_md_unknown", count=len(report.unknown)))
@@ -731,7 +787,17 @@ def _add_scan_arguments(parser: argparse.ArgumentParser) -> None:
         help="allow a name you know is fine: name, npm:name, pypi:name, github:owner/repo (repeatable)",
     )
     parser.add_argument("--timeout", type=float, default=None, help="seconds per request (default: 10)")
-    parser.add_argument("--jobs", type=int, default=None, help="parallel checks (default: 8)")
+    parser.add_argument("--jobs", type=int, default=None, help="parallel checks (default: 8, max: 64)")
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="ignore the local TTL cache and ask every registry again (also: $MOYA_NO_CACHE=1)",
+    )
+    parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="delete the local TTL cache (~/.cache/moya/cache.json) before scanning",
+    )
     parser.add_argument(
         "--strict",
         action="store_true",
@@ -953,6 +1019,8 @@ def main(argv: list[str] | None = None, *, client: RegistryClient | None = None)
         timeout=args.timeout,
         token=token,
         client=client,
+        no_cache=args.no_cache,
+        clear_cache=args.clear_cache,
     )
 
     output_format = "json" if args.json else args.format
