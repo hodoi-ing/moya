@@ -1,0 +1,10 @@
+[project]
+name = "broken-fixture"
+version = "0.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "requests-moya-imaginary>=1.0",
+]
+
+[tool.setuptools]
+packages = ["broken_fixture"]

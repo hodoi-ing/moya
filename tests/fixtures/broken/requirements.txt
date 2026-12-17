@@ -1,0 +1,4 @@
+# deliberately broken fixture — moya must report every fake name below
+flask==3.0.0
+pytest>=7
+definitely-not-a-real-moya-package==0.0.1

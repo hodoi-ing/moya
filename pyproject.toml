@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moya-check"
+version = "0.1.0"
+description = "모야 (moya) — catch AI-hallucinated packages, fake GitHub Actions and dead links before they land in your repo."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "hodori", email = "274787659+hodoi-ing@users.noreply.github.com" }]
+keywords = [
+  "ai",
+  "hallucination",
+  "lint",
+  "dependencies",
+  "supply-chain",
+  "github-actions",
+  "cli",
+  "beginner-friendly",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.scripts]
+moya = "moya.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/hodoi-ing/moya"
+Repository = "https://github.com/hodoi-ing/moya"
+Issues = "https://github.com/hodoi-ing/moya/issues"
+Changelog = "https://github.com/hodoi-ing/moya/releases"
+
+[tool.setuptools]
+packages = ["moya"]
+
+[tool.moya]
+# The fixtures are intentionally full of fake package names; they are used by
+# the test suite and must not make `moya` report this repository as broken.
+exclude = ["tests/fixtures"]

@@ -1,0 +1,85 @@
+name: "moya (모야)"
+description: "Catch AI-hallucinated packages, fake GitHub Actions and dead links before they land in your repo. Beginner friendly: every finding comes with a next step."
+author: hodori
+
+branding:
+  icon: eye
+  color: purple
+
+inputs:
+  path:
+    description: "Folder to check."
+    required: false
+    default: "."
+  lang:
+    description: "Language of the report: en or ko."
+    required: false
+    default: "en"
+  check-urls:
+    description: "Also test links found in docs and comments (slower)."
+    required: false
+    default: "false"
+  format:
+    description: "text, json, or github (annotations on the changed files)."
+    required: false
+    default: "github"
+  args:
+    description: "Extra arguments passed straight to `moya scan`, for example --ignore some-package."
+    required: false
+    default: ""
+
+outputs:
+  status:
+    description: "'clean' when every name was found, 'problems' when something was missing."
+    value: ${{ steps.scan.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install moya
+      shell: bash
+      run: python -m pip install --quiet --disable-pip-version-check "${{ github.action_path }}"
+
+    - name: Check every name the AI wrote
+      id: scan
+      shell: bash
+      env:
+        MOYA_GITHUB_TOKEN: ${{ github.token }}
+        MOYA_PATH: ${{ inputs.path }}
+        MOYA_LANG: ${{ inputs.lang }}
+        MOYA_CHECK_URLS: ${{ inputs.check-urls }}
+        MOYA_FORMAT: ${{ inputs.format }}
+        MOYA_ARGS: ${{ inputs.args }}
+      run: |
+        extra=()
+        if [ "$MOYA_CHECK_URLS" = "true" ]; then extra+=(--check-urls); fi
+        set +e
+        # MOYA_ARGS is intentionally word-split so users can pass several flags.
+        python -m moya scan "$MOYA_PATH" --lang "$MOYA_LANG" --format "$MOYA_FORMAT" "${extra[@]}" $MOYA_ARGS
+        code=$?
+        set -e
+        if [ "$code" -eq 1 ]; then
+          echo "status=problems" >> "$GITHUB_OUTPUT"
+        else
+          echo "status=clean" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$code"
+
+    - name: Summary
+      if: always()
+      shell: bash
+      run: |
+        {
+          echo "### 모야 moya"
+          echo ""
+          if [ "${{ steps.scan.outputs.status }}" = "problems" ]; then
+            echo "❌ Something in this repository does not exist. Open the **Files changed** tab to see the red lines, or read the log above for the next step."
+          else
+            echo "✅ Every package, GitHub Action and link checked really exists."
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
