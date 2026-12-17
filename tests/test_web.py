@@ -281,5 +281,93 @@ class CommandTabTests(unittest.TestCase):
         self.assertNotRegex(page(), r"\son[a-z]+=")
 
 
+CSP_META = re.compile(
+    r'<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"',
+    re.IGNORECASE,
+)
+
+
+def csp_directives() -> dict:
+    """The policy the page carries, as ``{'directive': ['source', ...]}``."""
+
+    match = CSP_META.search(page())
+    if not match:
+        raise AssertionError(f"{PAGE} carries no Content-Security-Policy meta tag")
+    directives: dict = {}
+    for part in match.group(1).split(";"):
+        words = part.split()
+        if words:
+            directives[words[0].lower()] = words[1:]
+    return directives
+
+
+class ContentSecurityPolicyTests(unittest.TestCase):
+    """What the page may load is decided by the browser, not only by the code."""
+
+    def test_the_policy_is_in_the_head_before_anything_can_load(self):
+        text = page()
+        match = CSP_META.search(text)
+        self.assertIsNotNone(match)
+        self.assertLess(match.start(), text.index("<style"))
+        self.assertLess(match.start(), text.index("<script"))
+        self.assertLess(match.start(), text.index("</head>"))
+
+    def test_everything_is_denied_by_default(self):
+        self.assertEqual(csp_directives().get("default-src"), ["'none'"])
+
+    def test_only_the_three_registries_can_be_reached(self):
+        allowed = csp_directives().get("connect-src", [])
+        self.assertEqual(sorted(allowed), ["api.github.com", "pypi.org", "registry.npmjs.org"])
+        for source in allowed:
+            self.assertNotIn("*", source, "a wildcard would allow every host")
+            self.assertFalse(source.endswith(":"), "a bare scheme would allow every host")
+            self.assertFalse(source.startswith("'"), "connect-src takes hosts, not keywords")
+
+    def test_only_the_three_registries_are_asked_and_nothing_else_is_loaded(self):
+        hosts = set(re.findall(r"H \+ '//([a-z0-9.\-]+)", page()))
+        allowed = set(csp_directives().get("connect-src", []))
+        links = {"www.npmjs.com", "github.com"}  # hrefs a reader may open; never fetched
+        self.assertEqual(hosts, allowed | links)
+
+    def test_a_link_is_not_a_connection(self):
+        allowed = set(csp_directives().get("connect-src", []))
+        text = page()
+        for link in ("www.npmjs.com", "github.com"):
+            self.assertIn("H + '//" + link + "/", text)
+            self.assertNotIn(link, allowed, "a link the reader may open is not a host the page may call")
+
+    def test_the_page_cannot_load_a_script_a_frame_or_a_font_from_anywhere(self):
+        directives = csp_directives()
+        self.assertEqual(directives.get("script-src"), ["'unsafe-inline'"])
+        for name in ("object-src", "frame-src", "worker-src", "manifest-src", "media-src", "font-src"):
+            self.assertEqual(directives.get(name), ["'none'"], name)
+        self.assertEqual(directives.get("img-src"), ["'self'", "data:"])
+        sources = [source for values in directives.values() for source in values]
+        for keyword in ("'unsafe-eval'", "'unsafe-hashes'", "'strict-dynamic'", "'nonce-", "*"):
+            self.assertNotIn(keyword, sources, keyword)
+
+    def test_forms_and_a_base_tag_are_closed(self):
+        directives = csp_directives()
+        self.assertEqual(directives.get("form-action"), ["'none'"])
+        self.assertEqual(directives.get("base-uri"), ["'none'"])
+
+    def test_trusted_types_are_required_for_script(self):
+        self.assertEqual(csp_directives().get("require-trusted-types-for"), ["'script'"])
+
+    def test_the_policy_and_the_page_name_the_same_registries(self):
+        found = re.search(r"var CSP_HOSTS = \[([^\]]*)\];", page())
+        self.assertIsNotNone(found, "the page must carry the allowlist it checks against")
+        listed = sorted(re.findall(r"'([^']+)'", found.group(1)))
+        self.assertEqual(listed, sorted(csp_directives().get("connect-src", [])))
+
+    def test_an_address_outside_the_policy_is_explained_not_requested(self):
+        text = page()
+        self.assertIn("function fetchableAddress", text)
+        self.assertIn("reason: 'csp'", text)
+        self.assertEqual(text.count("fetch("), 1, "one request wrapper, and nothing beside it")
+        for key in ("c_url_locked", "reason_network"):
+            self.assertGreaterEqual(text.count(f"  {key}:"), 2, key)
+
+
 if __name__ == "__main__":
     unittest.main()

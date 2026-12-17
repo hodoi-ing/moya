@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src registry.npmjs.org pypi.org api.github.com; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>moya — 브라우저 검사기</title>
 <meta name="description" content="설치 없이 브라우저에서 바로 쓰는 moya 검사기. 프롬프트의 숨은 문자·자료 유출·지시 덮어쓰기와, 패키지 이름의 존재 여부·오타를 확인합니다.">
@@ -425,6 +426,30 @@
   // therefore contains no live link for a link checker to follow, and an
   // example address in a sample can never be mistaken for a real one.
   var H = 'https' + '://';
+
+  // The only hosts this page may reach. The Content-Security-Policy in <head>
+  // names the same three; tests/test_web.py fails if the two drift apart.
+  // An address pasted into tab 3 is checked against this list before any
+  // request, so a locked address is explained instead of being refused by the
+  // browser (which would leave a console error and a vague "no answer").
+  var CSP_HOSTS = ['registry.npmjs.org', 'pypi.org', 'api.github.com'];
+  var URL_HOST = /^[a-z][a-z0-9+.\-]*:\/\/([^/?#]+)/i;
+
+  function fetchableAddress(address) {
+    var match = URL_HOST.exec(String(address));
+    if (!match) return false;
+    var authority = match[1].toLowerCase();
+    var at = authority.lastIndexOf('@');
+    if (at > -1) authority = authority.slice(at + 1);
+    var host;
+    if (authority.charAt(0) === '[') {
+      var close = authority.indexOf(']');
+      host = close > -1 ? authority.slice(0, close + 1) : authority;
+    } else {
+      host = authority.split(':')[0];
+    }
+    return CSP_HOSTS.indexOf(host) > -1;
+  }
 
   // ==ENGINE-BEGIN==
   // ---------------------------------------------------------------------
@@ -1868,6 +1893,7 @@
       c_url_ok: '응답합니다',
       c_url_dead: '응답이 없습니다 ({reason}) — 그 주소로는 아무것도 되지 않습니다',
       c_url_unknown: '확인하지 못했습니다 — {reason}',
+      c_url_locked: '이 주소는 브라우저가 열지 않습니다 — 보안 정책이 레지스트리 세 곳 외의 연결을 막고 있습니다. 터미널에서 moya scan . --check-urls 로 확인하세요.',
       trap_new: '{detail}일 전에 처음 올라옴',
       trap_new_today: '오늘 처음 올라옴',
       trap_new_one: '1일 전에 처음 올라옴',
@@ -2098,6 +2124,7 @@
       c_url_ok: 'answers',
       c_url_dead: 'does not answer ({reason}) — nothing will come of that address',
       c_url_unknown: 'could not check — {reason}',
+      c_url_locked: 'The page does not open this address — its security policy allows the three registries only. Check it in a terminal with moya scan . --check-urls.',
       trap_new: 'first published {detail} days ago',
       trap_new_today: 'first published today',
       trap_new_one: 'first published 1 day ago',
@@ -3040,6 +3067,7 @@
     if (entry.kind === 'url') {
       if (status === 'exists') return t('c_url_ok');
       if (status === 'missing') return t('c_url_dead', { reason: t('pkg_status', { code: result.code }) });
+      if (result.reason === 'csp') return t('c_url_locked');
       return t('c_url_unknown', { reason: failureText(result) || t('pkg_network') });
     }
     if (status === 'exists') {
@@ -3225,7 +3253,9 @@
       position += 1;
       var entry = items[index];
       var pending = entry.kind === 'url'
-        ? checkAddress(entry.name)
+        ? (fetchableAddress(entry.name)
+          ? checkAddress(entry.name)
+          : Promise.resolve({ state: 'error', reason: 'csp' }))
         : verify({ eco: entry.eco, name: entry.name, note: '' }, { cacheHits: 0 });
       return pending.then(function (result) {
         if (cmdToken !== run) return;
