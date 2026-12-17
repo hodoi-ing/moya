@@ -128,6 +128,19 @@ class UrlTests(unittest.TestCase):
         with patch_urlopen(side_effect=http_error(503)):
             self.assertTrue(RegistryClient().url("https://example.org/down").unknown)
 
+    def test_non_ascii_address_is_encoded_not_crashed(self):
+        seen = {}
+
+        def fake_urlopen(request, timeout=None):
+            seen["url"] = request.full_url
+            seen["ascii"] = request.full_url.isascii()
+            return FakeResponse(404)
+
+        with patch_urlopen(side_effect=fake_urlopen):
+            result = RegistryClient().url("https://github.com/내이름/내저장소")
+        self.assertTrue(result.missing)
+        self.assertTrue(seen["ascii"], seen["url"])
+
     def test_blocked_site_is_unknown(self):
         with patch_urlopen(side_effect=http_error(403)):
             self.assertTrue(RegistryClient().url("https://example.org/private").unknown)

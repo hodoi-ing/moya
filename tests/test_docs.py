@@ -119,6 +119,13 @@ class UrlPlaceholderTests(unittest.TestCase):
     def test_real_urls_are_kept(self):
         self.assertFalse(looks_like_placeholder("https://github.com/hodoi-ing/moya"))
 
+    def test_translated_and_bare_urls_are_skipped(self):
+        # A Korean README writes the example as https://github.com/내이름/내저장소,
+        # and a table cell may contain a bare "https://" or an ellipsis.
+        self.assertTrue(looks_like_placeholder("https://github.com/내이름/내저장소"))
+        self.assertTrue(looks_like_placeholder("https://…"))
+        self.assertTrue(looks_like_placeholder("https://"))
+
 
 if __name__ == "__main__":
     unittest.main()

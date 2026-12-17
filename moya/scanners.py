@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tomllib
+import urllib.parse
 from dataclasses import dataclass
 
 MAX_FILE_BYTES = 1_500_000
@@ -676,6 +677,14 @@ COMMENT_LINE = re.compile(r"(?m)(?:^|[ \t])(?:#|//)[^\n]*")
 
 def looks_like_placeholder(url: str) -> bool:
     lowered = url.lower()
+    if any(ord(char) > 127 for char in url):
+        # A real URL never carries raw non-ASCII characters; this is a
+        # translated placeholder (https://github.com/내이름/내저장소) or an ellipsis.
+        return True
+    host = urllib.parse.urlsplit(url).netloc
+    if not host or "." not in host.split(":")[0]:
+        # "https://" written as an example, or a bare host we cannot query.
+        return True
     if any(host in lowered for host in URL_SKIP_HOSTS):
         return True
     if ".example" in lowered or "example." in lowered:

@@ -65,6 +65,9 @@ class RegistryClient:
     # -- plumbing ---------------------------------------------------------
 
     def _request(self, url: str, method: str = "GET") -> tuple[int | None, bytes, str]:
+        # Percent-encode anything a HTTP request line cannot carry (spaces,
+        # Korean characters in a copied link) instead of failing on it.
+        url = urllib.parse.quote(url, safe=":/?#[]@!$&'()*+,;=%~")
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "application/json, text/html;q=0.8, */*;q=0.5",
@@ -81,6 +84,8 @@ class RegistryClient:
             return None, b"", str(getattr(exc, "reason", exc))
         except (TimeoutError, OSError) as exc:
             return None, b"", str(exc) or exc.__class__.__name__
+        except (ValueError, UnicodeError) as exc:
+            return None, b"", str(exc) or "the address cannot be requested"
 
     def _cached(self, key: tuple[str, str], compute) -> RegistryResult:
         with self._lock:

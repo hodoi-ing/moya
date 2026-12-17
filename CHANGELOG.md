@@ -30,8 +30,14 @@ First public release.
 - **Configuration** — `[tool.moya]` in `pyproject.toml` for `exclude`, `ignore`, `lang`, `check_urls`, `timeout`.
 - **Reusable composite action** — `uses: hodoi-ing/moya@v0.1.0` with `path`, `lang`, `check-urls`, `format`,
   `args` inputs and a `status` output.
-- **Tests** — 64 `unittest` cases covering manifest parsing, Python AST extraction, JS/TS specifiers,
+- **Tests** — 66 `unittest` cases covering manifest parsing, Python AST extraction, JS/TS specifiers,
   documentation commands, workflow `uses:` lines, registry lookups (mocked), and the CLI in both languages.
+
+### Fixed
+
+- `--check-urls` no longer crashes on a URL that carries raw non-ASCII characters (a translated
+  placeholder such as `https://github.com/내이름/내저장소`) or a bare `https://` written as an example:
+  such strings are skipped as placeholders, and any remaining address is percent-encoded before the request.
 
 ### Notes
 

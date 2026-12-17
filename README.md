@@ -286,7 +286,7 @@ really does not exist, replace it with one that does — or remove the code that
 ```bash
 git clone https://github.com/hodoi-ing/moya
 cd moya
-python -m unittest discover -s tests -v    # 64 tests, no network needed
+python -m unittest discover -s tests -v    # 66 tests, no network needed
 python -m moya scan .                     # self-check
 ```
 
