@@ -188,16 +188,27 @@ class RequestTests(unittest.TestCase):
             self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, target), target)
 
     def test_redirect_keeps_the_token_only_on_the_same_host(self):
+        # The address policy is patched so this test is about the header, not
+        # about whatever DNS answers on the machine running it.
         handler = _SafeRedirectHandler()
         request = urllib.request.Request(
             "https://api.github.com/repos/x/y", headers={"Authorization": "Bearer t0ken"}
         )
-        same = handler.redirect_request(request, None, 302, "Found", {}, "https://api.github.com/repos/x/y2")
-        self.assertIsNotNone(same)
-        self.assertEqual(same.get_header("Authorization"), "Bearer t0ken")
-        other = handler.redirect_request(request, None, 302, "Found", {}, "https://1.1.1.1/capture")
-        self.assertIsNotNone(other)
-        self.assertIsNone(other.get_header("Authorization"))
+        with mock.patch("moya.registries.host_is_public", return_value=(True, "")):
+            same = handler.redirect_request(request, None, 302, "Found", {}, "https://api.github.com/repos/x/y2")
+            self.assertIsNotNone(same)
+            self.assertEqual(same.get_header("Authorization"), "Bearer t0ken")
+            other = handler.redirect_request(request, None, 302, "Found", {}, "https://1.1.1.1/capture")
+            self.assertIsNotNone(other)
+            self.assertIsNone(other.get_header("Authorization"))
+
+    def test_a_redirect_to_a_non_public_address_is_refused(self):
+        handler = _SafeRedirectHandler()
+        request = urllib.request.Request("https://api.github.com/repos/x/y", headers={"Authorization": "Bearer t0ken"})
+        with mock.patch("moya.registries.host_is_public", return_value=(False, "private address")):
+            self.assertIsNone(
+                handler.redirect_request(request, None, 302, "Found", {}, "https://10.0.0.5/capture")
+            )
 
     def test_a_redirect_is_not_reported_as_a_working_link(self):
         def fake_open(request, timeout=None):
