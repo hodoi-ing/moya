@@ -336,7 +336,13 @@ class SelfScanTests(unittest.TestCase):
         to be a real package and be added here on purpose.
         """
 
-        examples = {("pypi", "requests"), ("pypi", "flask"), ("npm", "left-pad")}
+        examples = {
+            ("pypi", "requests"),
+            ("pypi", "flask"),
+            ("npm", "left-pad"),
+            # docs/SECURITY_AUDIT.md: the audit tool, installed in a throwaway venv
+            ("pypi", "bandit"),
+        }
         root = os.path.dirname(HERE)
         excludes = tuple(load_config(root).get("exclude", []))
         files = iter_files(root, excludes)
