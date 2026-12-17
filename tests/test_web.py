@@ -1,0 +1,162 @@
+"""docs/index.html — the zero-install checker GitHub Pages serves.
+
+Three things are promised about that page, so three kinds of test:
+
+* moya's own scanners find nothing to report in it, so the self-scan stays
+  green and `--check-urls` has no live link to follow;
+* the page carries no unsafe DOM sink, so a pasted prompt can never become
+  markup;
+* the detectors and word lists are the ones the CLI uses, so the browser
+  cannot quietly drift away from `moya prompt`.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import unittest
+
+from moya.cdn import cdn_targets
+from moya.prompts import (
+    HIDDEN_CHAR_RANGES,
+    OVERRIDE_PHRASES,
+    SENSITIVE_TARGETS,
+    STEALTH_PHRASES,
+)
+from moya.scanners import doc_command_targets, read_text, scan_urls, workflow_uses_targets
+from moya.similar import POPULAR_NPM, POPULAR_PYPI
+
+PAGE = "docs/index.html"
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
+
+#: Every way a string can become markup, and every way script can be built
+#: from one. None of them may appear in the page.
+DOM_SINKS = (
+    "innerHTML",
+    "outerHTML",
+    "insertAdjacentHTML",
+    "document.write",
+    "document.writeln",
+    "createContextualFragment",
+    "srcdoc",
+    "new Function",
+)
+
+
+def page() -> str:
+    text = read_text(ROOT, PAGE)
+    if not text:
+        raise AssertionError(f"{PAGE} is missing or empty")
+    return text
+
+
+class ScanTests(unittest.TestCase):
+    """moya must not report the checker's own page."""
+
+    def test_no_cdn_tags(self):
+        self.assertEqual(cdn_targets(page(), PAGE), [])
+
+    def test_no_command_targets(self):
+        self.assertEqual(doc_command_targets(page(), PAGE), [])
+        self.assertEqual(workflow_uses_targets(page(), PAGE), [])
+
+    def test_page_links_no_address(self):
+        # Addresses are assembled at runtime from a scheme constant, so the page
+        # has nothing for --check-urls to follow and an example address in a
+        # sample can never be mistaken for a real one.
+        text = page()
+        self.assertNotIn("http://", text)
+        self.assertNotIn("https://", text)
+        self.assertEqual(scan_urls(ROOT, [PAGE]), [])
+
+    def test_self_contained(self):
+        lowered = page().lower()
+        self.assertNotRegex(lowered, r"<script[^>]*\ssrc=")
+        self.assertNotRegex(lowered, r"<link[^>]*stylesheet")
+        self.assertNotRegex(lowered, r"@import")
+
+
+class SafetyTests(unittest.TestCase):
+    """A pasted prompt is text, never markup."""
+
+    def test_no_dom_sink(self):
+        text = page()
+        for sink in DOM_SINKS:
+            self.assertNotIn(sink, text, f"{sink} would let pasted text become markup")
+
+    def test_text_is_written_with_text_content(self):
+        text = page()
+        self.assertIn("textContent", text)
+        self.assertIn("createElement", text)
+        self.assertIn("createTextNode", text)
+
+    def test_no_html_comment_of_its_own(self):
+        # An HTML comment in the markup would be invisible to a reader. The
+        # only place the page writes one is inside the detector's own regular
+        # expression, which lives after the script tag opens.
+        markup = page().split("<script>", 1)[0]
+        self.assertNotIn("<!--", markup)
+        self.assertNotIn("<!--", page().split("</script>", 1)[1])
+
+    def test_no_invisible_characters_of_its_own(self):
+        found: list[str] = []
+        for character in page():
+            code = ord(character)
+            for low, high, label in HIDDEN_CHAR_RANGES:
+                if low <= code <= high:
+                    found.append(f"U+{code:04X} ({label})")
+        self.assertEqual(found, [], "write hidden characters as \\u escapes, not as themselves")
+
+
+class DetectorParityTests(unittest.TestCase):
+    """The browser engine keeps the CLI's word lists."""
+
+    def test_engine_is_marked(self):
+        text = page()
+        self.assertIn("// ==ENGINE-BEGIN==", text)
+        self.assertIn("// ==ENGINE-END==", text)
+
+    def test_eight_detectors_are_wired(self):
+        text = page()
+        for function in (
+            "hiddenCharacters",
+            "exfiltration",
+            "webhooks",
+            "htmlComments",
+            "obfuscated",
+            "stealth",
+            "overridePhrases",
+            "homoglyphs",
+        ):
+            self.assertIn(function, text, f"{function} is missing from the page")
+
+    def test_korean_and_english_phrases_match_the_cli(self):
+        text = page()
+        for name in ("OVERRIDE_PHRASES", "STEALTH_PHRASES", "SENSITIVE_TARGETS"):
+            self.assertIn("var " + name + " = [", text)
+        for phrase in OVERRIDE_PHRASES + STEALTH_PHRASES + SENSITIVE_TARGETS:
+            self.assertIn(phrase, text, f"{phrase!r} has drifted from moya/prompts.py")
+
+    def test_popular_names_match_the_cli(self):
+        text = page()
+        for name in POPULAR_PYPI + POPULAR_NPM:
+            self.assertIn("'" + name + "'", text, f"{name!r} has drifted from moya/similar.py")
+
+    def test_samples_are_escaped(self):
+        text = page()
+        self.assertIn("SAMPLES", text)
+        self.assertIn("safe:", text)
+        self.assertIn("scam:", text)
+        # The scam sample must carry a zero-width space and a right-to-left
+        # override, written as escapes.
+        self.assertIn("\\u200B", text)
+        self.assertIn("\\u202E", text)
+
+    def test_hidden_ranges_match_the_cli(self):
+        text = page()
+        for low, high, label in HIDDEN_CHAR_RANGES:
+            self.assertIn(f"0x{low:04x}, 0x{high:04x}, '{label}'", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

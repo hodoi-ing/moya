@@ -48,6 +48,14 @@ No account. No API key. No paid service. No dependencies — Python 3.11 and its
 You do not need a terminal, and you do not need to install anything. You need a GitHub account and a
 browser. This works the same whether you write code yourself or let an AI write all of it.
 
+**Try it in your browser — no install:** open the **[moya web checker](https://hodoi-ing.github.io/moya/)**.
+Two tabs, nothing to set up. Paste a prompt to see whether it carries invisible characters, a send-away
+command or a replaced instruction; paste `package.json`, `requirements.txt` or a list of names to see
+which ones actually exist. The prompt tab never sends anything anywhere, and the package tab asks the
+registry about the name only.
+
+**Or add moya to a project,** so every push is checked:
+
 **1.** Open your project on GitHub, e.g. `https://github.com/your-name/your-project`.
 
 **2.** Click **Add file** → **Create new file**.
