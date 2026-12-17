@@ -231,7 +231,7 @@ class CommandTabTests(unittest.TestCase):
 
     def test_the_warning_labels_exist_in_both_languages(self):
         text = page()
-        for key in ("c_danger", "c_caution", "c_clean", "c_packages", "c_addresses", "c_names"):
+        for key in ("c_danger", "c_danger_one", "c_caution", "c_caution_one", "c_clean", "c_packages", "c_addresses", "c_names"):
             self.assertGreaterEqual(text.count(f"{key}:"), 2, key)
 
     def test_tab_two_can_say_a_name_looks_like_a_trap(self):

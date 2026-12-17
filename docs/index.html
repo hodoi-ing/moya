@@ -1815,7 +1815,9 @@
       c_sample_safe: '안전한 예시',
       c_sample_danger: '위험한 예시',
       c_danger: '{n}곳이 위험합니다 — 실행하기 전에 읽어 보세요',
+      c_danger_one: '1곳이 위험합니다 — 실행하기 전에 읽어 보세요',
       c_caution: '{n}곳을 먼저 확인하세요',
+      c_caution_one: '1곳을 먼저 확인하세요',
       c_clean: '위험한 모양은 없습니다',
       c_meta: '{lines} · 찾은 것 {n}곳',
       c_names: '이름 {n}개를 다시 확인하세요',
@@ -2039,8 +2041,10 @@
       c_empty: 'Paste a line and press Check. You get the dangerous parts and every package and address inside it. The command is never run.',
       c_sample_safe: 'Safe sample',
       c_sample_danger: 'Dangerous sample',
-      c_danger: '{n} dangerous part(s) — read them before you run it',
-      c_caution: '{n} part(s) to read first',
+      c_danger: '{n} dangerous parts — read them before you run it',
+      c_danger_one: '1 dangerous part — read it before you run it',
+      c_caution: '{n} parts to read first',
+      c_caution_one: '1 part to read first',
       c_clean: 'no dangerous pattern',
       c_meta: '{lines} · {n} found',
       c_names: '{n} names need another look',
@@ -2503,7 +2507,7 @@
         row.note.appendChild(el('span', 'pkg-warn', t('pkg_trap_note', { reasons: trapReasonText(traps) })));
         if (result.version) parts.push(t('pkg_latest', { v: result.version }));
         if (parts.length) {
-          row.note.appendChild(document.createTextNode(' '));
+          row.note.appendChild(document.createTextNode(' · '));
           row.note.appendChild(document.createTextNode(parts.join(' · ')));
         }
         if (result.url) {
@@ -3098,11 +3102,11 @@
       }
       number = dangerousCount;
       tone = 'hit';
-      headline = t('c_danger', { n: dangerousCount });
+      headline = t(dangerousCount === 1 ? 'c_danger_one' : 'c_danger', { n: dangerousCount });
     } else if (analysis.severity === 'caution') {
       number = findings.length;
       tone = 'warn';
-      headline = t('c_caution', { n: findings.length });
+      headline = t(findings.length === 1 ? 'c_caution_one' : 'c_caution', { n: findings.length });
     } else if (problems) {
       number = problems;
       tone = 'warn';

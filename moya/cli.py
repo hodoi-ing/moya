@@ -860,11 +860,14 @@ def render_command(report: "CommandReport") -> str:
 
     blocking = [item for item in report.checked if item.blocking]
     if analysis.findings:
-        key = "cmd_danger_title" if analysis.dangerous else "cmd_caution_title"
         # The headline counts what it says: dangerous parts when it is a danger,
         # every part when the command is only worth reading.
         dangerous = sum(1 for finding in analysis.findings if finding.dangerous)
-        lines.append(text(lang, key, count=dangerous if analysis.dangerous else len(analysis.findings)))
+        count = dangerous if analysis.dangerous else len(analysis.findings)
+        key = "cmd_danger_title" if analysis.dangerous else "cmd_caution_title"
+        if count == 1:
+            key += "_one"
+        lines.append(text(lang, key, count=count))
         for position, finding in enumerate(analysis.findings, start=1):
             lines.append(f"  {position}) {text(lang, f'cmd_k_{finding.code}')}")
             lines.extend(
