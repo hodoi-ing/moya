@@ -16,7 +16,8 @@ python -m moya scan . --check-urls         # the same, links included
 ## House rules
 
 - **No runtime dependencies.** Python 3.11+ standard library only (`argparse`, `ast`, `json`, `re`, `sys`,
-  `tomllib`, `urllib.request`, `concurrent.futures`). The test suite uses `unittest` and `unittest.mock`.
+  `tomllib`, `urllib.request`, `concurrent.futures`, `subprocess` in `install.py` only). The test suite uses
+  `unittest` and `unittest.mock`.
 - **Never turn an unknown into a failure.** Offline, timeouts, rate limits, blocked addresses and 5xx answers become
   "💡 could not check". `--strict` is the only way to make them fail.
 - **Every finding needs a next step.** If you add a finding kind, add its message *and* its `next:` advice in
@@ -27,8 +28,9 @@ python -m moya scan . --check-urls         # the same, links included
   `moya.registries.open_url` for registry tests, and patch `moya.registries.host_is_public` so no DNS lookup
   happens.
 - **Security is a feature, not a pass.** Every request must go through `RegistryClient._request` (scheme check,
-  address check, timeout, read cap, redaction). Never add `eval`, `exec`, `pickle`, `subprocess` or
-  `shell=True`; never read a path that is not inside the scanned root; never print a token.
+  address check, timeout, read cap, redaction). Never add `eval`, `exec`, `pickle` or `shell=True`; never read a
+  path that is not inside the scanned root; never print a token. `moya/install.py` is the single place allowed to
+  start a program, and only as `subprocess.run([...], shell=False)`.
   `tests/test_security.py` walks the package to enforce this — keep it green and extend it when you add a new way
   of touching the outside world.
 
@@ -45,7 +47,12 @@ python -m moya scan . --check-urls         # the same, links included
 | `moya/messages.py` | every user-facing sentence, in English and Korean |
 | `moya/agentfiles.py` | the `moya init` instruction block |
 | `moya/mcp.py` | the MCP server (JSON-RPC 2.0 over stdio) |
+| `moya/traps.py` | trap signals: a package that exists but is not the one you meant |
+| `moya/command.py` | the command firewall — reads a pasted one-liner, runs nothing |
+| `moya/install.py` | `moya install`: name validation, then pip/npm as an argument list |
 | `moya/cli.py` | arguments, orchestration, and the three output formats plus the job summary |
+| `docs/index.html` | the zero-install web checker (its engine is kept in step with Python by tests) |
+| `tools/check_engine.py` | maintainer-only: runs the page's engine next to the CLI (needs the `quickjs` package) |
 | `tests/fixtures/broken` | a repository that is *meant* to fail — excluded via `[tool.moya]` |
 
 ## Adding a new hallucination pattern

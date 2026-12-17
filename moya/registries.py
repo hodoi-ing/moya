@@ -22,6 +22,7 @@ Security rules for every request this module makes:
 
 from __future__ import annotations
 
+import datetime
 import ipaddress
 import json
 import socket
@@ -33,10 +34,13 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .containers import split_image
+from .traps import INSTALL_HOOKS, MAX_AGE_DAYS, MAX_RELEASES, PackageMeta
 
 USER_AGENT = "moya-check (+https://github.com/hodoi-ing/moya)"
 
 NPM_REGISTRY = "https://registry.npmjs.org/"
+NPM_PACKAGE = "https://registry.npmjs.org/{name}"
+NPM_LATEST = "https://registry.npmjs.org/{name}/latest"
 PYPI_JSON = "https://pypi.org/pypi/{name}/json"
 GITHUB_REPO = "https://api.github.com/repos/{slug}"
 DOCKER_HUB = "https://hub.docker.com/v2/repositories/{path}"
@@ -218,12 +222,19 @@ def open_url(request: urllib.request.Request, timeout: float):
 
 @dataclass(frozen=True)
 class RegistryResult:
-    """Outcome of one existence check."""
+    """Outcome of one existence check.
+
+    ``meta`` carries the handful of facts a trap verdict needs, when the
+    registry document happened to include them.  It is ``None`` for a plain
+    existence check and for any answer that could not be read, and an absent
+    metadata field is never treated as a bad one.
+    """
 
     exists: bool | None
     reason: str = ""
     status: int | None = None
     kind: str = ""  # a finer message choice, e.g. "docker-tag"
+    meta: PackageMeta | None = None
 
     @property
     def found(self) -> bool:
@@ -371,6 +382,55 @@ class RegistryClient:
 
         return self._cached(key, compute)
 
+    def npm_meta(self, name: str) -> RegistryResult:
+        """Does ``name`` exist on npm, and what does its metadata say about it?
+
+        The full packument carries ``time.created``, the release count and each
+        version's manifest (so its install hooks).  A popular package's
+        packument is far larger than :data:`MAX_RESPONSE_BYTES`, so when the
+        body is cut off the small ``/latest`` manifest is fetched instead: it
+        still has the hooks and the links, and the missing creation date simply
+        means the \"brand new\" signal stays quiet.
+        """
+
+        key = ("npm-meta", _normalise(name))
+
+        def compute() -> RegistryResult:
+            url = NPM_PACKAGE.format(name=urllib.parse.quote(name, safe="@"))
+            status, body, error = self._request(url)
+            if status != 200:
+                return self._verdict(status, error, "npm")
+            data = _load_json(body)
+            if data is None:
+                return self._npm_latest(name)
+            return RegistryResult(True, "", status, "", npm_meta_from(data))
+
+        return self._cached(key, compute)
+
+    def _npm_latest(self, name: str) -> RegistryResult:
+        url = NPM_LATEST.format(name=urllib.parse.quote(name, safe="@"))
+        status, body, error = self._request(url)
+        if status != 200:
+            return self._verdict(status, error, "npm")
+        data = _load_json(body)
+        return RegistryResult(True, "", status, "", npm_meta_from(data if isinstance(data, dict) else {}))
+
+    def pypi_meta(self, name: str) -> RegistryResult:
+        """Does ``name`` exist on PyPI, and what does its metadata say about it?"""
+
+        key = ("pypi-meta", _normalise(name))
+
+        def compute() -> RegistryResult:
+            url = PYPI_JSON.format(name=urllib.parse.quote(name, safe=""))
+            status, body, error = self._request(url)
+            if status != 200:
+                return self._verdict(status, error, "PyPI")
+            data = _load_json(body)
+            meta = pypi_meta_from(data) if isinstance(data, dict) else None
+            return RegistryResult(True, "", status, "", meta)
+
+        return self._cached(key, compute)
+
     def github_repo(self, slug: str) -> RegistryResult:
         """Does ``owner/repo`` exist on GitHub?"""
 
@@ -436,6 +496,158 @@ class RegistryClient:
             return RegistryResult(None, f"HTTP {status}", status)
 
         return self._cached(key, compute)
+
+
+# ---------------------------------------------------------------------------
+# trap metadata
+# ---------------------------------------------------------------------------
+
+
+def _load_json(body: bytes) -> dict | None:
+    """The response body as an object, or ``None`` when it is not one."""
+
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except (ValueError, UnicodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _days_since(value: object) -> int | None:
+    """Whole days between an ISO timestamp and now, bounded to a sane range."""
+
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    delta = datetime.datetime.now(datetime.timezone.utc) - moment
+    days = int(delta.total_seconds() // 86400)
+    return max(0, min(days, MAX_AGE_DAYS))
+
+
+def _has_link(value: object) -> bool:
+    """True when a repository / homepage field actually carries an address."""
+
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_has_link(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_link(item) for item in value)
+    return False
+
+
+def npm_meta_from(data: dict) -> PackageMeta:
+    """Trap metadata from an npm packument (or a single version manifest)."""
+
+    if not isinstance(data, dict):
+        return PackageMeta()
+    versions = data.get("versions")
+    releases = len(versions) if isinstance(versions, dict) else None
+    if releases is not None:
+        releases = max(0, min(releases, MAX_RELEASES))
+    tags = data.get("dist-tags")
+    latest = ""
+    if isinstance(tags, dict) and isinstance(tags.get("latest"), str):
+        latest = tags["latest"]
+    manifest: dict = {}
+    if isinstance(versions, dict):
+        candidate = versions.get(latest) if latest else None
+        if isinstance(candidate, dict):
+            manifest = candidate
+    if not manifest:
+        # The /latest endpoint answers with the manifest itself.
+        manifest = data
+    scripts = manifest.get("scripts")
+    hooks: tuple[str, ...] = ()
+    if isinstance(scripts, dict):
+        hooks = tuple(name for name in INSTALL_HOOKS if isinstance(scripts.get(name), str))
+    time = data.get("time")
+    created_days = _days_since(time.get("created")) if isinstance(time, dict) else None
+    repository = manifest.get("repository")
+    if not _has_link(repository):
+        repository = data.get("repository")
+    homepage = manifest.get("homepage") or data.get("homepage")
+    version = manifest.get("version") if isinstance(manifest.get("version"), str) else latest
+    description = manifest.get("description") or data.get("description") or ""
+    return PackageMeta(
+        created_days=created_days,
+        releases=releases,
+        has_repo=_has_link(repository),
+        has_homepage=_has_link(homepage),
+        hooks=hooks,
+        deprecated=bool(manifest.get("deprecated")),
+        latest=str(version or "")[:40],
+        description=str(description)[:200] if isinstance(description, str) else "",
+    )
+
+
+#: Hosts that count as a source repository when a PyPI project links to one.
+SOURCE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "sr.ht", "sourceforge.net")
+
+
+def pypi_meta_from(data: dict) -> PackageMeta:
+    """Trap metadata from the PyPI JSON API document."""
+
+    if not isinstance(data, dict):
+        return PackageMeta()
+    info = data.get("info") if isinstance(data.get("info"), dict) else {}
+    releases = data.get("releases")
+    count = None
+    earliest: int | None = None
+    if isinstance(releases, dict):
+        filled = 0
+        checked = 0
+        for files in releases.values():
+            if not isinstance(files, list):
+                continue
+            checked += 1
+            if files:
+                filled += 1
+            for item in files[:20]:
+                if not isinstance(item, dict):
+                    continue
+                for key in ("upload_time_iso_8601", "upload_time"):
+                    days = _days_since(item.get(key))
+                    if days is not None:
+                        earliest = days if earliest is None else max(earliest, days)
+                        break
+            if checked >= MAX_RELEASES:
+                break
+        count = filled or None
+    urls = info.get("project_urls") if isinstance(info.get("project_urls"), dict) else {}
+    links = [str(value) for value in urls.values() if isinstance(value, str)]
+    has_repo = any(host in link.lower() for link in links for host in SOURCE_HOSTS)
+    if not has_repo and links:
+        # Some projects only put the repository under a "Source" / "Code" key.
+        has_repo = any(
+            str(key).strip().lower() in ("source", "source code", "repository", "code", "github", "gitlab")
+            for key in urls
+        )
+    homepage = info.get("home_page")
+    if not _has_link(homepage):
+        homepage = urls.get("Homepage") or urls.get("homepage") or urls.get("Website") or ""
+    version = info.get("version") if isinstance(info.get("version"), str) else ""
+    summary = info.get("summary") or ""
+    return PackageMeta(
+        created_days=earliest,
+        releases=count,
+        has_repo=has_repo,
+        has_homepage=_has_link(homepage),
+        hooks=(),
+        deprecated=False,
+        latest=str(version or "")[:40],
+        description=str(summary)[:200] if isinstance(summary, str) else "",
+    )
 
 
 def _clamp_timeout(value: float) -> float:

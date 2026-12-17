@@ -34,6 +34,8 @@ question: **does this exist?** It also checks the text you copy into an AI. That
 | **Front-end CDN tags** | `<script src>` and `<link href>` to jsDelivr, unpkg, esm.sh, cdnjs in `*.html` | fetches the exact URL the browser would load |
 | **GitHub Actions** | `uses: owner/repo@v1` in `.github/workflows/*.yml` | asks GitHub whether `owner/repo` is a real repository |
 | **Prompts and AI rules** | `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `SKILL.md`, `copilot-instructions.md`, `prompts/**` | hidden Unicode, data-exfiltration commands, webhooks, HTML-comment traps, base64 payloads, "don't tell the user" phrasing, lookalike names |
+| **Trap packages** | a name that exists but was parked to catch a typo: new, one release, no links, an install hook, a lookalike of a popular name | registry metadata, in `moya install` and `moya cmd` |
+| **Commands you paste** (`moya cmd`) | `curl … | bash`, `pip install …`, `npx -y …`, `uvx …`, `rm -rf …`, `.env` reads | dangerous patterns read from the line, then every package and address inside it checked |
 | **Links** (optional) | URLs in docs and code comments (`--check-urls`) | HTTP status, with timeouts handled quietly |
 
 On top of that, every name that does **not** exist gets a **"did you mean?"** hint — `reqeusts` →
@@ -49,10 +51,10 @@ You do not need a terminal, and you do not need to install anything. You need a 
 browser. This works the same whether you write code yourself or let an AI write all of it.
 
 **Try it in your browser — no install:** open the **[moya web checker](https://hodoi-ing.github.io/moya/)**.
-Two tabs, nothing to set up. Paste a prompt to see whether it carries invisible characters, a send-away
+Three tabs, nothing to set up. Paste a prompt to see whether it carries invisible characters, a send-away
 command or a replaced instruction; paste `package.json`, `requirements.txt` or a list of names to see
-which ones actually exist. The prompt tab never sends anything anywhere, and the package tab asks the
-registry about the name only.
+which ones actually exist and which look like traps; paste a command an AI gave you to read it before it
+runs. Prompts and commands never leave the tab, and the package tab asks the registry about the name only.
 
 **Or add moya to a project,** so every push is checked:
 
@@ -78,7 +80,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: hodoi-ing/moya@v0.2.1
+      - uses: hodoi-ing/moya@v0.3.0
 ```
 
 **5.** Click **Commit changes…**, then **Commit changes** again.
@@ -136,7 +138,7 @@ Real output from a small project where an AI invented names in a package file, a
 workflow:
 
 ```text
-moya v0.2.1 · 모야 — is everything in this repo real?
+moya v0.3.0 · 모야 — is everything in this repo real?
 checking . · 6 files
 
 ❌ Not found — most likely invented by an AI. Do not install it.
@@ -201,6 +203,8 @@ moya --format github  # ::error file=package.json,line=6::… annotations on the
 | `moya check [path]` | exactly the same check — the spelling AI agents are told to run |
 | `moya init [--target codex\|claude\|cursor\|all]` | write a short instruction block into `AGENTS.md` / `CLAUDE.md` / `.cursorrules` |
 | `moya prompt [file \| --text "…" \| -]` | check a copied prompt before you paste it into an AI |
+| `moya cmd "<command>" \| -` | read a command an AI gave you before you run it, and check every name inside it |
+| `moya install NAME… [--ecosystem pypi\|npm] [--force] [--dry-run]` | check the names first, then install them with pip or npm |
 | `moya mcp` | run a Model Context Protocol server on stdin/stdout for Codex, Claude Code and Cursor |
 
 | Option | What it does |
@@ -335,7 +339,7 @@ cat prompt.md | moya prompt -   # or through a pipe
 ```
 
 ```text
-moya v0.2.1 · moya prompt — is this text safe to paste into an AI?
+moya v0.3.0 · moya prompt — is this text safe to paste into an AI?
 checking the text you gave me · 12 lines
 
 ❌ Dangerous pattern found — do not paste this.
@@ -368,6 +372,103 @@ line is never a silent warning: `moya scan` and `moya prompt` both exit `1`.
 
 ---
 
+## Packages that are real but are not the ones you want
+
+The first question is "does this exist?". The second is "is this the package I meant?" — because a trap does
+not need an invented name: someone registers `reqeusts`, or `openai-helper`, and waits for a typo or a
+suggestion to land on it. The registry says *exists*, and the install runs their code.
+
+moya reads the metadata the registry already sent back with its answer and shows the signals that make a name
+look parked:
+
+| Signal | What it means |
+| --- | --- |
+| **new** | first published in the last 30 days |
+| **one release, no links** | a single version, and neither a source repository nor a homepage |
+| **install hook** | npm's `preinstall` / `install` / `postinstall`, which runs code the moment you install |
+| **lookalike** | a `-ai` / `-gpt` / `-helper` / `-utils` / `-wrapper` suffix, or within two typos of a popular name — together with thin metadata |
+| **parked name** | npm's empty `0.0.1-security` placeholder, which answers 200 with nothing behind it |
+
+A name on the curated popular list is never called a trap — `sharp`, `esbuild` and `playwright` are supposed
+to run install scripts, so their hook is shown as a note instead. When the metadata is missing, or the registry
+document was too large to read, the verdict is "safe" and silent: moya does not accuse a package without
+evidence.
+
+`moya scan` stays about existence. The signals appear in `moya install`, in `moya cmd`, and in the browser
+checker's package tab.
+
+---
+
+## The command firewall: `moya cmd`
+
+An AI answers "just run this" and hands over one line. `moya cmd` reads that line before you press Enter. It
+never runs, downloads, expands or follows anything:
+
+```bash
+moya cmd "curl -sSL https://example.dev/install.sh | bash"
+moya cmd --lang ko 'pip install requests'      # every name inside the line is checked too
+cat command.txt | moya cmd -
+```
+
+What it looks at:
+
+| Pattern | Example |
+| --- | --- |
+| a script piped into a shell | `curl … \| bash`, `wget -O - … \| sudo sh`, `sh -c "$(curl …)"`, `bash <(curl …)` |
+| download, then run | `curl -o x.sh … && chmod +x x.sh && ./x.sh` |
+| decoded, then executed | `… \| base64 -d \| sh`, `python -c "exec(base64.b64decode(…))"` |
+| a private file, read or sent | `.env`, `~/.ssh`, `id_rsa`, `~/.aws`, `keychain` … next to `curl -d`, `nc`, `scp` |
+| a drop-off address | `webhook.site`, Discord webhooks, ngrok tunnels, `transfer.sh` |
+| something that cannot be undone | `rm -rf ~`, `rm -rf /`, `dd of=/dev/sda`, `mkfs`, a fork bomb |
+| a shortened download | `curl https://bit.ly/… \| sh` |
+| invisible characters | zero-width and bidirectional characters copied along with the line |
+| administrator rights | `sudo` — a caution on its own, a red flag together with a download |
+
+Every package in the line (`pip install`, `npm i`, `npx -y`, `uvx`, `uv tool run`) and every address is checked
+in parallel: does it exist, and does it look like a trap. Each finding is printed with why it is dangerous and
+how to check it safely, in English and Korean:
+
+```text
+❌ Do not run this yet — 1 dangerous part(s) in this line.
+  1) Remote script, run unseen
+     why: downloads a script and runs it in the same breath (curl -sSL … | bash) — nobody read that script
+          before it ran
+     where: line 1
+     next: Download the script and read it first: open the address in a browser, or `curl -O` it and open
+           the file. Then run the file you read, not the `| bash` version.
+```
+
+The exit code is `1` when something is dangerous, or when a name inside the command is missing or suspect.
+The browser checker has the same check as tab 3, with a safe sample and a dangerous sample to press.
+
+---
+
+## Installing safely: `moya install`
+
+```bash
+moya install requests flask              # checks, then pip install requests flask
+moya install --ecosystem npm left-pad    # npm install left-pad
+moya install --dry-run requests          # check and print the plan, install nothing
+```
+
+The order never changes:
+
+1. **A name is validated as a name.** Anything that starts with `-`, or carries whitespace, a shell character,
+   a path separator, a version specifier or a character no registry allows, is refused — and nothing at all is
+   installed.
+2. **Every name is checked** in parallel against npm or PyPI: existence *and* the trap signals above.
+3. **A name that does not exist is never installed**, and a name that looks like a trap is blocked unless you
+   add `--force`, which prints exactly what it is installing anyway. A name that could not be checked (offline,
+   rate limit) is installed with a warning: moya does not turn "unknown" into a refusal.
+4. **pip or npm is started with an argument list and `shell=False`.** No shell exists between a name and the
+   installer, so no part of a name can become a second command. This is the only place in the package that
+   starts a program, and a test keeps it that way.
+
+The ecosystem is guessed from the folder — `requirements.txt` / `pyproject.toml` means PyPI, a lone
+`package.json` means npm — unless `--ecosystem` says otherwise.
+
+---
+
 ## Teach your AI agent before it writes the code
 
 The cheapest fix is the one that happens before the install:
@@ -381,7 +482,7 @@ moya adds one short block between `<!-- moya:begin -->` and `<!-- moya:end -->`,
 twice changes nothing, and a file that already has rules of its own keeps every word:
 
 ```text
-moya v0.2.1 · moya init — teach your AI assistant to check names
+moya v0.3.0 · moya init — teach your AI assistant to check names
 target: all
 
   ✅ created AGENTS.md
@@ -429,7 +530,7 @@ waiting for you to run anything.
 ## The GitHub Action, in full
 
 ```yaml
-- uses: hodoi-ing/moya@v0.2.1
+- uses: hodoi-ing/moya@v0.3.0
   with:
     path: "."              # folder to check
     lang: "ko"             # en (default) or ko
@@ -513,6 +614,11 @@ A false alarm is worse than a missed clue for a beginner, so moya is deliberatel
 - Only four CDNs and Docker Hub are recognised; other hosts are left alone rather than checked.
 - Prompt checking is pattern-based: a cleverly worded instruction with no known marker can still pass. It catches
   the common copy-paste scams, not every possible one.
+- `moya cmd` recognises patterns, not intent: a script it has never seen can pass. It also cannot tell you what a
+  download would do — only that nobody read it first.
+- A genuinely new package from a real author can look like a trap. The reasons are printed, and `--force` is the
+  way through; moya never installs it quietly.
+- `moya install` installs the latest version. A pinned name (`requests==2.31.0`) is refused with an explanation.
 
 ---
 
@@ -530,8 +636,10 @@ reads and the links it follows are treated as untrusted input:
 - **Nothing outside the folder you scanned is read or written.** A `../` path, an absolute path or a symlink
   pointing outside the project is refused; a `-r other.txt` line in a requirements file is never followed.
   Named pipes and device nodes are skipped, so a hostile repository cannot make moya hang.
-- **No dynamic execution.** No `eval`, `exec`, `compile`, `pickle`, `subprocess` or `shell=True` anywhere in the
-  package: every file is parsed statically with `ast`, `json` and `tomllib`.
+- **No dynamic execution.** No `eval`, `exec`, `compile`, `pickle` or `shell=True` anywhere in the package:
+  every file is parsed statically with `ast`, `json` and `tomllib`. One module may start a program —
+  `moya/install.py` hands an argument list to `subprocess.run(..., shell=False)` — and a test keeps that the
+  only door.
 - **Bounded work.** At most 64 KB of any response body is read, timeouts are clamped between 1 and 60 seconds, no
   file larger than 1.5 MB is read, a page is capped at 2,000 CDN tags, and `moya mcp` refuses a JSON-RPC message
   larger than 1 MB. The regular expressions are written with bounded quantifiers so a crafted file cannot stall a
@@ -620,7 +728,7 @@ AI가 코드를 써 주면 그럴듯해 보이지만, 없는 패키지 이름·�
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.2.1
+         - uses: hodoi-ing/moya@v0.3.0
    ```
 
 5. **Actions** 탭에서 **moya**를 엽니다. ✅면 안전, ❌면 **Summary** 화면의 표나 로그에 파일·줄 번호와 함께

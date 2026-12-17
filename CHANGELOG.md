@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.3.0 — 2026-12-18
+
+The release where "does this exist?" gets a second question: *is this the one I meant?* Still zero dependencies,
+still nothing installed unless you ask for it.
+
+### Added
+
+- **Trap detection (slopsquatting)** — a package can exist and still be a trap: registered last week, one release
+  with no repository or homepage, an npm `preinstall`/`install`/`postinstall` hook, a `-ai`/`-gpt`/`-helper`/
+  `-utils`/`-wrapper` copy of a popular name or one within two typos of it, or npm's empty `0.0.1-security`
+  parking spot. The signals are judged from the metadata the registry already sent back (no extra request):
+  `moya/traps.py` turns it into `safe` / `suspect` with the concrete reasons ("first published 5 days ago ·
+  runs a postinstall script · no repository"). A name on the curated popular list is never blocked — `sharp`,
+  `esbuild` and `playwright` are supposed to run install scripts — and missing metadata never becomes an
+  accusation. Shown in `moya install`, `moya cmd`, `--json`, and as a "looks like a trap" warning in the browser
+  checker's package tab.
+- **`moya install <packages…> [--ecosystem pypi|npm] [--force] [--dry-run] [--lang]`** — checks first, installs
+  second, never both at once. Every name is validated as a name (nothing starting with `-`, no whitespace, shell
+  character, path separator, version specifier or character a registry forbids), then looked up and judged in
+  parallel. A name that does not exist is never installed; a trap is blocked unless `--force` says otherwise
+  (and then it says what it is doing); an unknown answer installs with a warning. pip or npm is started as
+  `subprocess.run([...], shell=False)` — an argument list, so no name can become a command. `--dry-run` prints
+  the exact command instead. The ecosystem is guessed from the folder when `--ecosystem` is omitted.
+- **`moya cmd "<command>"` — the command firewall** — reads a one-line command from an AI before it runs, and
+  never executes it. Detect: a script piped into a shell (`curl … | bash`, `wget -O - … | sh`,
+  `sh -c "$(curl …)"`, `bash <(curl …)`), download-then-run, decoded-then-executed (`base64 -d | sh`), a private
+  file read or sent (`.env`, `~/.ssh`, `id_rsa`, `~/.aws`, keychain), a drop-off address (webhooks, tunnels,
+  `transfer.sh`), a destructive command (`rm -rf ~`, `dd of=/dev/sda`, fork bomb), a shortened download, invisible
+  characters in the line, `sudo`, and inline code. Every package (`pip install`, `npm i`, `npx -y`, `uvx`,
+  `uv tool run`) and every address in the line is checked in parallel for existence and traps. Each finding
+  carries "why it is dangerous" and "how to check it safely" in Korean and English; `--json` carries the codes.
+  Exit code `1` when something is dangerous, or a name inside is missing or suspect.
+- **Browser checker, tab 3 (`03 명령어 방화벽`)** — the same firewall in the zero-install page: a command box, a
+  safe sample and a dangerous sample, the findings with advice, and every package/address inside checked against
+  the registries. Still no DOM sink, no external CDN, no link of its own, and `moya scan .` passes on the page.
+- **Cache schema 2** — a cache entry may now carry the short trap-metadata block (age, release count, links,
+  install hooks). A version-1 cache file is ignored rather than half-read; the next run repopulates it. Every
+  field is validated on load, and one bad field drops the metadata, not the answer.
+
+### Changed
+
+- The registry client gained `npm_meta()` / `pypi_meta()`: one request that answers "does it exist" and "what does
+  its metadata say", with a smaller fallback for a document too large to read (a popular npm packument), so a big
+  package never costs a second full download.
+- `moya --version`, the reports, the action example and both READMEs are at `0.3.0`.
+- `tests/test_security.py` now names the one module allowed to start a program (`install.py`) and asserts it uses
+  an argument list with `shell=False`.
+
+### Tests
+
+- 459 unit tests (up from 338). New: every trap signal and its popular-list exception, cache round-trip and
+  refusal of bad metadata, name-injection refusals, `moya install` blocking/`--force`/`--dry-run`/runner injection,
+  the command firewall's patterns, extraction and severity, and the browser page's tab 3, both languages, and
+  engine parity with the CLI.
+
 ## 0.2.1 — 2026-12-18
 
 Speed release: the same checks, still zero dependencies, far faster on every run after the first.

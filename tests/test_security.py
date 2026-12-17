@@ -435,6 +435,9 @@ class StaticCodeTests(unittest.TestCase):
     #: Calls that would mean "start another program".
     FORBIDDEN_ATTRS = {"system", "popen", "spawn", "spawnl", "spawnv", "Popen", "check_output", "check_call"}
     FORBIDDEN_MODULES = {"subprocess", "pickle", "marshal", "shelve", "ctypes", "multiprocessing"}
+    #: `moya install` has to start pip or npm — that is the one allowed door, and
+    #: it only opens in this file (see InstallerTests for what it may do there).
+    SUBPROCESS_ALLOWED = {"install.py"}
 
     def sources(self):
         for name in sorted(os.listdir(PACKAGE_DIR)):
@@ -445,14 +448,17 @@ class StaticCodeTests(unittest.TestCase):
     def test_no_dangerous_imports_or_calls(self):
         problems = []
         for name, source in self.sources():
+            allowed = {"subprocess"} if name in self.SUBPROCESS_ALLOWED else set()
             tree = ast.parse(source)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     for alias in node.names:
-                        if alias.name.split(".")[0] in self.FORBIDDEN_MODULES:
+                        module = alias.name.split(".")[0]
+                        if module in self.FORBIDDEN_MODULES and module not in allowed:
                             problems.append(f"{name}: import {alias.name}")
                 elif isinstance(node, ast.ImportFrom):
-                    if (node.module or "").split(".")[0] in self.FORBIDDEN_MODULES:
+                    module = (node.module or "").split(".")[0]
+                    if module in self.FORBIDDEN_MODULES and module not in allowed:
                         problems.append(f"{name}: from {node.module}")
                 elif isinstance(node, ast.Call):
                     func = node.func
@@ -485,6 +491,38 @@ class StaticCodeTests(unittest.TestCase):
                         self.assertNotIn(alias.name.split(".")[0], {"yaml", "pickle"}, name)
                 elif isinstance(node, ast.ImportFrom):
                     self.assertNotIn((node.module or "").split(".")[0], {"yaml", "pickle"}, name)
+
+
+class InstallerTests(unittest.TestCase):
+    """`moya install` starts pip or npm — and nothing else, ever.
+
+    This is the one place in the package that starts another program, so the
+    rules there are written down as tests instead of left to review.
+    """
+
+    def source(self) -> str:
+        with open(os.path.join(PACKAGE_DIR, "install.py"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_subprocess_is_used_with_an_argument_list_and_no_shell(self):
+        source = self.source()
+        self.assertIn("subprocess.run(list(command.argv), shell=False, check=False)", source)
+        self.assertNotIn("shell=True", source)
+        self.assertNotIn("os.system", source)
+        self.assertNotIn("popen", source.lower())
+
+    def test_the_command_is_a_list_of_strings(self):
+        from moya import install
+
+        command = install.build_command("pypi", ["requests"])
+        self.assertIsInstance(command.argv, tuple)
+        self.assertTrue(all(isinstance(part, str) for part in command.argv))
+        self.assertEqual(command.argv[-2:], ("install", "requests"))
+
+    def test_nothing_is_quoted_escaped_or_joined_into_a_string(self):
+        source = self.source()
+        for dangerous in ("shlex", "os.system", "shell=True", "subprocess.call(", "subprocess.getoutput"):
+            self.assertNotIn(dangerous, source)
 
 
 if __name__ == "__main__":

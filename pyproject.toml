@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moya-check"
-version = "0.2.1"
+version = "0.3.0"
 description = "모야 (moya) — catch AI-hallucinated packages, images and links, and prompt-injection traps, before they land in your repo."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -54,7 +54,9 @@ packages = ["moya"]
 [tool.moya]
 # The fixtures are intentionally full of fake package names; they are used by
 # the test suite and must not make `moya` report this repository as broken.
-exclude = ["tests/fixtures"]
+# `tools/` holds one maintainer-only script with an optional dev dependency, so
+# it is kept out of the self-scan: the package itself has no dependencies.
+exclude = ["tests/fixtures", "tools"]
 # README.md shows what a broken CDN tag looks like. Those two addresses are
 # deliberately fake examples, so the self-scan (and `--check-urls`) stays honest.
 ignore = [

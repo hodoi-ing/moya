@@ -327,13 +327,23 @@ class SelfScanTests(unittest.TestCase):
         targets = collect_targets(root, files, ("manifests", "imports", "workflows"), excludes)
         self.assertEqual([t.location for t in targets if t.path.startswith("tests/fixtures")], [])
 
-    def test_self_scan_only_finds_real_actions(self):
+    def test_self_scan_only_names_real_things(self):
+        """Our own docs ship install *examples*; every name in one is real.
+
+        moya has no runtime dependencies, so the only names a scan of this
+        repository may find are the GitHub Actions CI uses and the packages
+        whose install commands appear in the documentation. A new example has
+        to be a real package and be added here on purpose.
+        """
+
+        examples = {("pypi", "requests"), ("pypi", "flask"), ("npm", "left-pad")}
         root = os.path.dirname(HERE)
         excludes = tuple(load_config(root).get("exclude", []))
         files = iter_files(root, excludes)
         targets = collect_targets(root, files, ("manifests", "imports", "docs", "workflows", "docker", "cdn"), excludes)
         self.assertTrue(targets)
-        self.assertEqual({target.ecosystem for target in targets}, {"github"})
+        found = {(target.ecosystem, target.name.lower()) for target in targets if target.ecosystem != "github"}
+        self.assertEqual(found - examples, set(), "a new name in our own docs must be real (and listed here)")
 
     def test_no_fake_names_left_in_tracked_files(self):
         root = os.path.dirname(HERE)

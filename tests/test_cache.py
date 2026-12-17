@@ -18,6 +18,7 @@ from unittest import mock
 from moya.cache import CACHE_VERSION, LocalCache, default_cache_path
 from moya.cli import main, scan
 from moya.registries import RegistryClient, RegistryResult
+from moya.traps import PackageMeta
 
 from helpers import FakeClient, fixture
 
@@ -415,6 +416,69 @@ class CliCacheFlagTests(unittest.TestCase):
         self.assertEqual(code, 0)
         with open(outside, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "do not touch")
+
+
+class MetaCacheTests(unittest.TestCase):
+    """The trap metadata rides along in the cache without ever being trusted."""
+
+    def setUp(self):
+        self.folder = temp_dir(self)
+        self.path = os.path.join(self.folder, "moya", "cache.json")
+
+    def test_trap_metadata_round_trips(self):
+        meta = PackageMeta(created_days=6, releases=2, has_repo=False, has_homepage=True, hooks=("postinstall",), latest="1.0.1")
+        cache = LocalCache(self.path)
+        self.assertTrue(cache.put("npm-meta:thing", RegistryResult(True, "", 200, "", meta)))
+        self.assertTrue(cache.save())
+
+        again = LocalCache(self.path).get("npm-meta:thing")
+        self.assertIsNotNone(again)
+        self.assertEqual(again.meta, meta)
+
+    def test_a_broken_metadata_block_loses_the_metadata_not_the_answer(self):
+        write_cache(
+            self.path,
+            {
+                "npm-meta:thing": {
+                    "exists": True,
+                    "reason": "",
+                    "status": 200,
+                    "kind": "",
+                    "meta": {"created_days": "soon", "hooks": "postinstall"},
+                    "expires_at": time.time() + 300,
+                }
+            },
+        )
+        result = LocalCache(self.path).get("npm-meta:thing")
+        self.assertTrue(result.found)
+        self.assertEqual(result.meta, PackageMeta())
+
+    def test_a_meta_value_that_is_not_a_dict_is_ignored(self):
+        write_cache(
+            self.path,
+            {
+                "pypi-meta:thing": {
+                    "exists": False,
+                    "reason": "not found",
+                    "status": 404,
+                    "kind": "",
+                    "meta": ["not", "a", "dict"],
+                    "expires_at": time.time() + 300,
+                }
+            },
+        )
+        result = LocalCache(self.path).get("pypi-meta:thing")
+        self.assertTrue(result.missing)
+        self.assertIsNone(result.meta)
+
+    def test_a_version_one_cache_file_is_simply_ignored(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {"version": 1, "entries": {"npm:express": {"exists": True, "expires_at": time.time() + 300}}},
+                handle,
+            )
+        self.assertIsNone(LocalCache(self.path).get("npm:express"))
 
 
 if __name__ == "__main__":

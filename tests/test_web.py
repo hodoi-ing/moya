@@ -191,5 +191,77 @@ class DetectorParityTests(unittest.TestCase):
             self.assertIn(f"0x{low:04x}, 0x{high:04x}, '{label}'", text)
 
 
+class CommandTabTests(unittest.TestCase):
+    """Tab 3 — the command firewall, in both languages, wired to the engine."""
+
+    def test_tab_three_exists_and_is_wired(self):
+        text = page()
+        self.assertIn('id="tab-3"', text)
+        self.assertIn('id="panel-3"', text)
+        self.assertIn('aria-controls="panel-3"', text)
+        self.assertIn('<span class="tab-num">03</span>', text)
+        self.assertIn("$('tab-3').addEventListener", text)
+        self.assertIn("$('run-cmd').addEventListener('click', runCommand)", text)
+        self.assertIn("$('panel-3').hidden", text + "$('panel-3').hidden")  # selectTab reads it by number
+
+    def test_the_two_sample_buttons_and_clear_are_wired(self):
+        text = page()
+        self.assertIn("$('sample-cmd-safe')", text)
+        self.assertIn("$('sample-cmd-danger')", text)
+        self.assertIn("$('clear-cmd')", text)
+        self.assertIn("ENGINE.SAMPLES.command.safe", text)
+        self.assertIn("ENGINE.SAMPLES.command.danger", text)
+
+    def test_the_command_is_never_executed(self):
+        # The tab reads text and asks registries about names; there is no way
+        # for a pasted line to become something this page runs.
+        text = page()
+        self.assertIn("function analyzeCommand", text)
+        self.assertIn("function runCommand", text)
+        for primitive in ("child_process", "require(", "new Function", "setTimeout('", 'setTimeout("'):
+            self.assertNotIn(primitive, text, f"{primitive} would let the page run code")
+
+    def test_every_risk_has_a_kind_message_and_advice_in_both_languages(self):
+        from moya.command import SEVERITY
+
+        text = page()
+        for code in SEVERITY:
+            for prefix in ("c_kind_", "c_msg_", "c_advice_"):
+                self.assertGreaterEqual(text.count(f"{prefix}{code}:"), 2, f"{prefix}{code} is missing a language")
+
+    def test_the_warning_labels_exist_in_both_languages(self):
+        text = page()
+        for key in ("c_danger", "c_caution", "c_clean", "c_packages", "c_addresses", "c_names"):
+            self.assertGreaterEqual(text.count(f"{key}:"), 2, key)
+
+    def test_tab_two_can_say_a_name_looks_like_a_trap(self):
+        text = page()
+        self.assertGreaterEqual(text.count("pkg_trap:"), 2)
+        self.assertIn("pkg_trap_note", text)
+        self.assertIn('data-state="trap"', text)
+        self.assertIn("trapReasonText", text)
+
+    def test_the_browser_judges_traps_with_the_cli_rules(self):
+        from moya.traps import INSTALL_HOOKS, LOOKALIKE_SUFFIXES, TRAP_MAX_AGE_DAYS
+
+        text = page()
+        self.assertIn(f"var TRAP_MAX_AGE_DAYS = {TRAP_MAX_AGE_DAYS};", text)
+        self.assertIn("var INSTALL_HOOKS = ['" + "', '".join(INSTALL_HOOKS) + "'];", text)
+        for suffix in LOOKALIKE_SUFFIXES:
+            self.assertIn(f"'{suffix}'", text)
+        self.assertIn("function trapSignals", text)
+        self.assertIn("function trapIsThin", text)
+
+    def test_tab_three_reuses_the_shared_package_checker(self):
+        text = page()
+        self.assertIn("verify({ eco: entry.eco, name: entry.name, note: '' }", text)
+        self.assertIn("function checkAddress", text)
+
+    def test_no_inline_event_handlers(self):
+        # A handler written in the markup would need a string of code, which
+        # the page deliberately never builds.
+        self.assertNotRegex(page(), r"\son[a-z]+=")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,18 +24,24 @@ from fnmatch import fnmatch
 from . import __version__
 from . import agentfiles
 from . import cdn
+from . import command as firewall
+from . import install as installer
 from . import mcp as mcp_server
 from . import similar
+from . import traps
 from .cache import DEFAULT_TTL as CACHE_TTL, LocalCache
 from .containers import scan_containers
 from .messages import (
     LANGUAGES,
     advice_message,
     kind_message,
+    line_count,
+    reasons_message,
     risk_advice as _risk_advice,
     risk_message as _risk_message,
     suggestion_message,
     text,
+    trap_message,
 )
 from .prompts import RiskFinding, inspect_text, render_prompt, scan_prompts
 from .registries import RegistryClient, RegistryResult
@@ -742,6 +748,535 @@ def write_step_summary(report: Report, path: str | None = None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# moya cmd / moya install — checked names inside a command and before an install
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class CheckedTarget:
+    """One package or address, and what the registry said about it."""
+
+    target: firewall.CommandTarget
+    result: RegistryResult | None = None
+    verdict: traps.TrapVerdict | None = None
+
+    @property
+    def registry(self) -> str:
+        if self.target.ecosystem == "npm":
+            return "npm"
+        if self.target.ecosystem == "pypi":
+            return "PyPI"
+        return self.target.name
+
+    @property
+    def status(self) -> str:
+        if self.result is None:
+            return "unknown"
+        if self.result.missing:
+            return "dead" if self.target.ecosystem == "url" else "missing"
+        if self.verdict is not None and self.verdict.suspect:
+            return "trap"
+        if self.result.found:
+            return "found"
+        return "unknown"
+
+    @property
+    def blocking(self) -> bool:
+        return self.status in ("missing", "trap", "dead")
+
+    def reasons(self, lang: str) -> str:
+        if self.verdict is None:
+            return ""
+        return reasons_message(lang, traps.describe(self.verdict))
+
+
+def _lookup(client, target: firewall.CommandTarget) -> RegistryResult:
+    """One lookup, using the metadata variant when the client has it."""
+
+    if target.ecosystem == "npm":
+        method = getattr(client, "npm_meta", None)
+        return method(target.name) if callable(method) else client.npm(target.name)
+    if target.ecosystem == "pypi":
+        method = getattr(client, "pypi_meta", None)
+        return method(target.name) if callable(method) else client.pypi(target.name)
+    return client.url(target.name)
+
+
+def check_targets(client, targets, jobs: int = 8) -> list[CheckedTarget]:
+    """Look every name up in parallel and judge the trap signals."""
+
+    checked = [CheckedTarget(target) for target in targets]
+    if not checked:
+        return checked
+    workers = max(1, min(jobs, len(checked), MAX_JOBS))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_lookup, client, item.target): item for item in checked}
+        for future, item in futures.items():
+            item.result = future.result()
+            if item.target.ecosystem in ("npm", "pypi"):
+                item.verdict = traps.assess(item.target.name, item.target.ecosystem, item.result.meta)
+    flush = getattr(client, "flush_cache", None)
+    if callable(flush):
+        flush()
+    return checked
+
+
+def _new_client(settings: dict, args) -> RegistryClient:
+    """A registry client with the same cache and token rules as `moya scan`."""
+
+    env_no_cache = os.environ.get("MOYA_NO_CACHE", "").strip().lower() not in ("", "0", "false", "no")
+    use_cache = not (getattr(args, "no_cache", False) or settings["no_cache"] or env_no_cache)
+    token = getattr(args, "github_token", None) or os.environ.get("MOYA_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    timeout = getattr(args, "timeout", None)
+    return RegistryClient(
+        timeout=timeout if timeout is not None else settings["timeout"],
+        github_token=token,
+        cache=LocalCache(None, ttl=CACHE_TTL) if use_cache else None,
+    )
+
+
+def _jobs(args, settings: dict) -> int:
+    value = getattr(args, "jobs", None)
+    return max(1, min(value if value is not None else settings["jobs"], MAX_JOBS))
+
+
+def _status_mark(status: str) -> str:
+    return {"found": "  ✅", "missing": "  ⛔", "trap": "  ⚠️", "dead": "  ⚠️"}.get(status, "  💡")
+
+
+def render_command(report: "CommandReport") -> str:
+    """The `moya cmd` report: what is dangerous, then what the names really are."""
+
+    lang = report.lang
+    analysis = report.analysis
+    lines = [
+        text(lang, "cmd_title", version=__version__),
+        text(lang, "cmd_scope", lines=line_count(lang, analysis.lines), chars=len(analysis.command)),
+        "",
+    ]
+    if not analysis.command.strip():
+        lines.append(text(lang, "cmd_empty"))
+        return "\n".join(lines)
+
+    blocking = [item for item in report.checked if item.blocking]
+    if analysis.findings:
+        key = "cmd_danger_title" if analysis.dangerous else "cmd_caution_title"
+        lines.append(text(lang, key, count=len(analysis.findings)))
+        for position, finding in enumerate(analysis.findings, start=1):
+            lines.append(f"  {position}) {text(lang, f'cmd_k_{finding.code}')}")
+            lines.extend(
+                _wrap("     ", text(lang, "why"), text(lang, f"cmd_m_{finding.code}", detail=finding.detail), lang)
+            )
+            lines.extend(_wrap("     ", text(lang, "where"), text(lang, "cmd_line", n=finding.line), lang))
+            lines.extend(_wrap("     ", text(lang, "next"), text(lang, f"cmd_a_{finding.code}"), lang))
+        lines.append("")
+    elif blocking:
+        lines.append(text(lang, "cmd_name_title", count=len(blocking)))
+        lines.append("")
+    else:
+        lines.append(text(lang, "cmd_safe_title"))
+        lines.append(text(lang, "cmd_safe_body"))
+        lines.append("")
+
+    packages = [item for item in report.checked if item.target.ecosystem != "url"]
+    if packages:
+        lines.append(text(lang, "cmd_packages_title"))
+        for item in packages:
+            lines.extend(_package_line(item, lang))
+        lines.append("")
+
+    addresses = [item for item in report.checked if item.target.ecosystem == "url"]
+    if addresses:
+        lines.append(text(lang, "cmd_urls_title"))
+        for item in addresses:
+            lines.extend(_address_line(item, lang))
+        lines.append("")
+
+    elapsed = _seconds_text(report.elapsed)
+    template = "cmd_summary" if analysis.findings else "cmd_summary_safe"
+    summary = "👉 " + text(
+        lang,
+        template,
+        findings=len(analysis.findings),
+        packages=len(packages),
+        urls=len(addresses),
+        elapsed=elapsed,
+    )
+    if blocking:
+        summary += text(lang, "cmd_summary_note", n=len(blocking))
+    lines.append(summary)
+    lines.append(text(lang, "cmd_footer"))
+    return "\n".join(lines)
+
+
+def _package_line(item: CheckedTarget, lang: str) -> list[str]:
+    status = item.status
+    if status == "found":
+        body = text(lang, "cmd_pkg_ok", registry=item.registry)
+        reasons = item.reasons(lang)
+        if reasons:
+            body = f"{body} ({reasons})"
+        return [f"{_status_mark(status)} {item.target.name} — {body}"]
+    if status == "trap":
+        return [
+            f"{_status_mark(status)} {item.target.name} — "
+            + text(lang, "cmd_pkg_trap", reasons=item.reasons(lang))
+        ]
+    if status == "missing":
+        out = [f"{_status_mark(status)} {item.target.name} — {text(lang, 'cmd_pkg_missing', registry=item.registry)}"]
+        names = similar.suggest(item.target.name, item.target.ecosystem)
+        if names:
+            out.append("     " + suggestion_message(lang, names))
+        return out
+    reason = (item.result.reason if item.result else "") or "?"
+    return [f"{_status_mark(status)} {item.target.name} — {text(lang, 'cmd_pkg_unknown', reason=reason)}"]
+
+
+def _address_line(item: CheckedTarget, lang: str) -> list[str]:
+    status = item.status
+    if status == "found":
+        return [f"{_status_mark('found')} {item.target.name} — {text(lang, 'cmd_url_ok')}"]
+    if status == "dead":
+        reason = (item.result.reason if item.result else "") or "?"
+        return [f"{_status_mark('dead')} {item.target.name} — {text(lang, 'cmd_url_dead', reason=reason)}"]
+    reason = (item.result.reason if item.result else "") or "?"
+    return [f"{_status_mark('unknown')} {item.target.name} — {text(lang, 'cmd_url_unknown', reason=reason)}"]
+
+
+@dataclass
+class CommandReport:
+    analysis: firewall.CommandAnalysis
+    checked: list[CheckedTarget]
+    lang: str
+    elapsed: float
+
+    @property
+    def failed(self) -> bool:
+        return self.analysis.dangerous or any(item.blocking for item in self.checked)
+
+
+def command_payload(report: CommandReport) -> dict:
+    lang = report.lang
+
+    def finding_entry(finding: firewall.CommandFinding) -> dict:
+        return {
+            "code": finding.code,
+            "severity": finding.severity,
+            "line": finding.line,
+            "detail": finding.detail,
+            "snippet": finding.snippet,
+            "message": text(lang, f"cmd_m_{finding.code}", detail=finding.detail),
+            "advice": text(lang, f"cmd_a_{finding.code}"),
+        }
+
+    def target_entry(item: CheckedTarget) -> dict:
+        return {
+            "name": item.target.name,
+            "ecosystem": item.target.ecosystem,
+            "status": item.status,
+            "reason": item.result.reason if item.result else "",
+            "http_status": item.result.status if item.result else None,
+            "traps": [
+                {"code": signal.code, "detail": signal.detail, "message": trap_message(lang, signal)}
+                for signal in (traps.describe(item.verdict) if item.verdict else [])
+            ],
+            "hint": similar.suggest(item.target.name, item.target.ecosystem)
+            if item.target.ecosystem in ("npm", "pypi")
+            else [],
+        }
+
+    return {
+        "tool": "moya",
+        "version": __version__,
+        "command": report.analysis.command,
+        "lang": lang,
+        "status": report.analysis.severity,
+        "findings": [finding_entry(finding) for finding in report.analysis.findings],
+        "packages": [target_entry(item) for item in report.checked if item.target.ecosystem != "url"],
+        "addresses": [target_entry(item) for item in report.checked if item.target.ecosystem == "url"],
+        "summary": {
+            "findings": len(report.analysis.findings),
+            "packages": sum(1 for item in report.checked if item.target.ecosystem != "url"),
+            "addresses": sum(1 for item in report.checked if item.target.ecosystem == "url"),
+            "elapsed_seconds": round(report.elapsed, 2),
+        },
+    }
+
+
+def _run_cmd(args, settings: dict, client: RegistryClient | None = None) -> int:
+    lang = args.lang if args.lang in LANGUAGES else settings["lang"]
+    if lang not in LANGUAGES:
+        lang = "en"
+    raw = " ".join(args.command_text) if args.command_text else ""
+    if raw == "-":
+        raw = sys.stdin.read(firewall.MAX_COMMAND_CHARS + 1)
+    started = time.perf_counter()
+    analysis = firewall.analyze(raw)
+    active = client or _new_client(settings, args)
+    checked = check_targets(active, analysis.targets, _jobs(args, settings))
+    report = CommandReport(analysis, checked, lang, time.perf_counter() - started)
+
+    if args.json:
+        print(json.dumps(command_payload(report), ensure_ascii=False, indent=2))
+    else:
+        print(render_command(report))
+    return 1 if report.failed else 0
+
+
+# -- moya install -----------------------------------------------------------
+
+
+@dataclass
+class InstallReport:
+    ecosystem: str
+    lang: str
+    checked: list[CheckedTarget]
+    accepted: list[str]
+    invalid: list[installer.NameProblem]
+    force: bool = False
+    dry_run: bool = False
+    command: installer.InstallCommand | None = None
+    elapsed: float = 0.0
+    ran: bool = False
+    exit_code: int | None = None
+
+    @property
+    def problems(self) -> list[CheckedTarget]:
+        return [item for item in self.checked if item.status in ("missing", "trap")]
+
+    @property
+    def missing(self) -> list[CheckedTarget]:
+        return [item for item in self.checked if item.status == "missing"]
+
+    @property
+    def suspect(self) -> list[CheckedTarget]:
+        return [item for item in self.checked if item.status == "trap"]
+
+    @property
+    def blocked(self) -> bool:
+        if self.invalid:
+            return True
+        blocked = self.missing + ([] if self.force else self.suspect)
+        return bool(blocked)
+
+    @property
+    def status(self) -> str:
+        if self.blocked:
+            return "blocked"
+        if self.exit_code not in (None, 0):
+            return "failed"
+        if self.dry_run:
+            return "dry-run"
+        return "installed" if self.ran else "ready"
+
+
+def render_install(report: InstallReport, *, tail: bool = True) -> str:
+    """What was checked, what was blocked, and what is about to run."""
+
+    lang = report.lang
+    lines = [
+        text(lang, "install_title", version=__version__),
+        text(lang, "install_scope", ecosystem=report.ecosystem, count=len(report.accepted)),
+        "",
+    ]
+
+    if report.invalid:
+        lines.append(text(lang, "install_invalid_title"))
+        for problem in report.invalid:
+            lines.append(text(lang, "install_invalid", name=problem.name, reason=text(lang, problem.message_key)))
+        lines.append("")
+
+    for item in report.checked:
+        lines.extend(_install_line(item, lang))
+    if report.checked:
+        lines.append("")
+
+    if report.invalid or report.blocked:
+        if report.invalid:
+            # Already spelled out above; nothing is installed while one argument
+            # is not a package name.
+            pass
+        elif report.missing and report.suspect:
+            lines.append(text(lang, "install_blocked", missing=len(report.missing), traps=len(report.suspect)))
+        elif report.missing:
+            lines.append(text(lang, "install_blocked_missing", missing=len(report.missing)))
+        else:
+            lines.append(text(lang, "install_blocked_trap", traps=len(report.suspect)))
+        if not tail:
+            return "\n".join(lines)
+        lines.append("")
+        lines.append(_install_summary(report))
+        lines.append(text(lang, "install_footer"))
+        return "\n".join(lines)
+
+    if report.force and report.suspect:
+        lines.append(text(lang, "install_force", count=len(report.suspect)))
+    if report.dry_run:
+        lines.append(text(lang, "install_dry_run", command=report.command.display if report.command else ""))
+    elif report.command is not None:
+        lines.append(text(lang, "install_running", tool=report.command.tool, command=report.command.display))
+    if not tail:
+        return "\n".join(lines)
+
+    lines.append("")
+    lines.append(_install_summary(report))
+    lines.append(text(lang, "install_footer"))
+    return "\n".join(lines)
+
+
+def render_install_tail(report: InstallReport) -> str:
+    """The result of the installer, after its own output has been printed."""
+
+    lang = report.lang
+    lines: list[str] = []
+    if report.command is not None and report.exit_code is not None:
+        if report.exit_code == 0:
+            lines.append(text(lang, "install_done", tool=report.command.tool, code=0))
+        else:
+            lines.append(text(lang, "install_failed", tool=report.command.tool, code=report.exit_code))
+    lines.append(_install_summary(report))
+    lines.append(text(lang, "install_footer"))
+    return "\n".join(lines)
+
+
+def _install_summary(report: InstallReport) -> str:
+    lang = report.lang
+    blocked = len(report.problems) + len(report.invalid)
+    template = "install_summary_blocked" if (report.blocked or report.invalid) else "install_summary_clean"
+    return "👉 " + text(
+        lang,
+        template,
+        count=len(report.accepted) + len(report.invalid),
+        blocked=blocked,
+        elapsed=_seconds_text(report.elapsed),
+    )
+
+
+def _install_line(item: CheckedTarget, lang: str) -> list[str]:
+    status = item.status
+    if status == "found":
+        lines = [f"  ✅ {item.target.name} — {text(lang, 'cmd_pkg_ok', registry=item.registry)}"]
+        reasons = item.reasons(lang)
+        if reasons:
+            lines.append(f"     └ {reasons}")
+        return lines
+    if status == "trap":
+        return ["  ⚠️ " + text(lang, "install_status_trap", name=item.target.name, reasons=item.reasons(lang))]
+    if status == "missing":
+        lines = ["  ⛔ " + text(lang, "install_status_missing", name=item.target.name, registry=item.registry)]
+        names = similar.suggest(item.target.name, item.target.ecosystem)
+        if names:
+            lines.append("     " + suggestion_message(lang, names))
+        return lines
+    reason = (item.result.reason if item.result else "") or "?"
+    return ["  💡 " + text(lang, "install_status_unknown", name=item.target.name, reason=reason)]
+
+
+def install_payload(report: InstallReport) -> dict:
+    lang = report.lang
+    return {
+        "tool": "moya",
+        "version": __version__,
+        "lang": lang,
+        "ecosystem": report.ecosystem,
+        "status": report.status,
+        "force": report.force,
+        "dry_run": report.dry_run,
+        "command": list(report.command.argv) if report.command else [],
+        "exit_code": report.exit_code,
+        "packages": [
+            {
+                "name": item.target.name,
+                "status": item.status,
+                "reason": item.result.reason if item.result else "",
+                "traps": [
+                    {"code": signal.code, "detail": signal.detail, "message": trap_message(lang, signal)}
+                    for signal in (traps.describe(item.verdict) if item.verdict else [])
+                ],
+                "hint": similar.suggest(item.target.name, item.target.ecosystem),
+            }
+            for item in report.checked
+        ],
+        "invalid": [
+            {"name": problem.name, "reason": problem.code, "message": text(lang, problem.message_key)}
+            for problem in report.invalid
+        ],
+    }
+
+
+def _run_install(args, settings: dict, client: RegistryClient | None = None, runner=None) -> int:
+    lang = args.lang if args.lang in LANGUAGES else settings["lang"]
+    if lang not in LANGUAGES:
+        lang = "en"
+    ecosystem = args.ecosystem or installer.detect_ecosystem()
+    if ecosystem not in installer.ECOSYSTEMS:
+        print(text(lang, "install_ecosystem_unknown", name=ecosystem), file=sys.stderr)
+        return 2
+
+    accepted, invalid = installer.check_names(list(args.packages), ecosystem)
+    started = time.perf_counter()
+    if not accepted:
+        if not invalid:
+            print(text(lang, "install_empty"), file=sys.stderr)
+            return 2
+        report = InstallReport(ecosystem, lang, [], [], invalid, force=args.force, dry_run=args.dry_run)
+        report.elapsed = time.perf_counter() - started
+        print(
+            json.dumps(install_payload(report), ensure_ascii=False, indent=2)
+            if args.json
+            else render_install(report)
+        )
+        return 1
+
+    active = client or _new_client(settings, args)
+    targets = [firewall.CommandTarget(ecosystem, name) for name in accepted]
+    checked = check_targets(active, targets, _jobs(args, settings))
+    report = InstallReport(
+        ecosystem=ecosystem,
+        lang=lang,
+        checked=checked,
+        accepted=accepted,
+        invalid=invalid,
+        force=args.force,
+        dry_run=args.dry_run,
+        command=None,
+    )
+    # A blocked install has no command: nothing will be handed to pip or npm.
+    if not report.blocked:
+        report.command = installer.build_command(ecosystem, accepted)
+    report.elapsed = time.perf_counter() - started
+
+    if report.blocked or args.dry_run:
+        print(
+            json.dumps(install_payload(report), ensure_ascii=False, indent=2)
+            if args.json
+            else render_install(report)
+        )
+        return 1 if report.blocked else 0
+
+    if not installer.installer_available(ecosystem):
+        tool = "npm" if ecosystem == "npm" else "pip"
+        hint = text(lang, "install_no_npm" if ecosystem == "npm" else "install_no_pip")
+        print(text(lang, "install_no_tool", tool=tool, hint=hint), file=sys.stderr)
+        return 2
+
+    if args.json:
+        report.ran = True
+        report.exit_code = installer.run(report.command, runner=runner)
+        print(json.dumps(install_payload(report), ensure_ascii=False, indent=2))
+        return 0 if report.exit_code == 0 else 1
+
+    # Say what will run first, let the installer print its own output, then
+    # close with the result. The report never claims success on its own.
+    print(render_install(report, tail=False))
+    sys.stdout.flush()
+    report.ran = True
+    report.exit_code = installer.run(report.command, runner=runner)
+    print(render_install_tail(report))
+    return 0 if report.exit_code == 0 else 1
+
+
+# ---------------------------------------------------------------------------
 # arguments
 # ---------------------------------------------------------------------------
 
@@ -845,6 +1380,56 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("mcp", help="run a Model Context Protocol server on stdin/stdout (for Codex, Claude Code, Cursor)")
 
+    cmd_parser = subparsers.add_parser(
+        "cmd",
+        help="read a command an AI gave you before you run it (curl … | bash, pip install …)",
+    )
+    # Not "command": that name is the subcommand dest, and a positional of the
+    # same name would overwrite it with the argument list.
+    cmd_parser.add_argument(
+        "command_text",
+        nargs="*",
+        help="the command itself in quotes, or - to read it from stdin",
+    )
+    cmd_parser.add_argument("--lang", default=None, metavar="en|ko", help="language of the report: en or ko")
+    cmd_parser.add_argument("--json", action="store_true", help="machine-readable output")
+    cmd_parser.add_argument("--timeout", type=float, default=None, help="seconds per request (default: 10)")
+    cmd_parser.add_argument("--jobs", type=int, default=None, help="parallel checks (default: 8, max: 64)")
+    cmd_parser.add_argument("--no-cache", action="store_true", help="ignore the local TTL cache")
+    cmd_parser.add_argument(
+        "--github-token",
+        default=None,
+        help="GitHub token for higher rate limits (default: $GITHUB_TOKEN)",
+    )
+
+    install_parser = subparsers.add_parser(
+        "install",
+        help="check names first, then install them with pip or npm (blocked names are never installed)",
+    )
+    install_parser.add_argument("packages", nargs="*", help="package names, one or more")
+    install_parser.add_argument(
+        "--ecosystem",
+        default=None,
+        choices=installer.ECOSYSTEMS,
+        help="pypi or npm (default: guessed from the folder)",
+    )
+    install_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="install a name moya suspects is a trap (never installs a name that does not exist)",
+    )
+    install_parser.add_argument("--dry-run", action="store_true", help="check and print the plan, install nothing")
+    install_parser.add_argument("--lang", default=None, metavar="en|ko", help="language of the report: en or ko")
+    install_parser.add_argument("--json", action="store_true", help="machine-readable output")
+    install_parser.add_argument("--timeout", type=float, default=None, help="seconds per request (default: 10)")
+    install_parser.add_argument("--jobs", type=int, default=None, help="parallel checks (default: 8, max: 64)")
+    install_parser.add_argument("--no-cache", action="store_true", help="ignore the local TTL cache")
+    install_parser.add_argument(
+        "--github-token",
+        default=None,
+        help="GitHub token for higher rate limits (default: $GITHUB_TOKEN)",
+    )
+
     prompt_parser = subparsers.add_parser(
         "prompt",
         help="check a copied prompt before you paste it into an AI (file, --text, or stdin with `-`)",
@@ -866,7 +1451,19 @@ def _with_default_command(argv: list[str]) -> list[str]:
 
     if not argv:
         return ["scan", "."]
-    top_level = {"scan", "check", "init", "mcp", "prompt", "-h", "--help", "--version", "-V"}
+    top_level = {
+        "scan",
+        "check",
+        "init",
+        "mcp",
+        "prompt",
+        "cmd",
+        "install",
+        "-h",
+        "--help",
+        "--version",
+        "-V",
+    }
     if argv[0] in top_level:
         return argv
     return ["scan"] + argv
@@ -986,7 +1583,7 @@ def _run_prompt(args) -> int:
     return 1 if findings else 0
 
 
-def main(argv: list[str] | None = None, *, client: RegistryClient | None = None) -> int:
+def main(argv: list[str] | None = None, *, client: RegistryClient | None = None, runner=None) -> int:
     raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
     parser = build_parser()
     args = parser.parse_args(_with_default_command(raw_argv))
@@ -997,6 +1594,10 @@ def main(argv: list[str] | None = None, *, client: RegistryClient | None = None)
         return _run_mcp()
     if args.command == "prompt":
         return _run_prompt(args)
+    if args.command == "cmd":
+        return _run_cmd(args, _prepare(os.getcwd()), client)
+    if args.command == "install":
+        return _run_install(args, _prepare(os.getcwd()), client, runner)
     if args.command not in ("scan", "check"):
         parser.print_help()
         return 0

@@ -13,9 +13,14 @@ The file is untrusted input the moment it exists on disk, so:
   is ignored instead of opened.
 * **Corrupt JSON is not an error.** It reads as an empty cache and is replaced
   on the next successful save.
-* **No secrets.** Only the existence verdict (``exists``, ``reason``, ``status``
-  and ``kind``) is stored.  Tokens never enter the cache; error text was already
-  redacted by :class:`moya.registries.RegistryClient` before it got here.
+* **No secrets.** Only the existence verdict (``exists``, ``reason``, ``status``,
+  ``kind`` and the trap metadata) is stored.  Tokens never enter the cache;
+  error text was already redacted by :class:`moya.registries.RegistryClient`
+  before it got here.
+* **Schema version 2.** Entries may now carry the short trap-metadata block
+  (age, release count, links, install hooks).  A file written by version 1
+  (which had no metadata) is ignored rather than half-read: the next scan
+  simply repopulates it.
 * **Bounded.** Expired entries are dropped on load and save, and the file is
   capped at :data:`MAX_ENTRIES` entries and :data:`MAX_CACHE_BYTES` bytes.
 * **Private permissions.** The folder is created ``0700`` and the file ``0600``,
@@ -31,10 +36,12 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from .traps import PackageMeta, MAX_AGE_DAYS
+
 if TYPE_CHECKING:  # pragma: no cover - import cycle only for type checkers
     from .registries import RegistryResult
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 #: How long a found / missing answer is trusted, in seconds.
 DEFAULT_TTL = 3600.0
 MAX_ENTRIES = 5000
@@ -134,11 +141,13 @@ class LocalCache:
             reason = entry.get("reason")
             status = entry.get("status")
             kind = entry.get("kind")
+            meta = PackageMeta.from_dict(entry.get("meta")) if "meta" in entry else None
             cleaned[key] = {
                 "exists": exists,
                 "reason": reason[:MAX_REASON_CHARS] if isinstance(reason, str) else "",
                 "status": status if isinstance(status, int) and not isinstance(status, bool) else None,
                 "kind": kind[:MAX_KIND_CHARS] if isinstance(kind, str) else "",
+                "meta": meta.to_dict() if meta is not None else None,
                 "expires_at": float(expires),
             }
             if len(cleaned) >= MAX_ENTRIES:
@@ -169,6 +178,7 @@ class LocalCache:
                 entry.get("reason", ""),
                 entry.get("status"),
                 entry.get("kind", ""),
+                PackageMeta.from_dict(entry.get("meta")) if entry.get("meta") is not None else None,
             )
 
     def put(self, key: str, result: "RegistryResult", ttl: float | None = None) -> bool:
@@ -187,11 +197,19 @@ class LocalCache:
         reason = getattr(result, "reason", "") or ""
         kind = getattr(result, "kind", "") or ""
         status = getattr(result, "status", None)
+        meta = getattr(result, "meta", None)
+        meta_dict = None
+        if isinstance(meta, PackageMeta):
+            meta_dict = meta.to_dict()
+            days = meta_dict.get("created_days")
+            if isinstance(days, int) and not isinstance(days, bool):
+                meta_dict["created_days"] = max(0, min(days, MAX_AGE_DAYS))
         entry = {
             "exists": exists,
             "reason": str(reason)[:MAX_REASON_CHARS],
             "status": status if isinstance(status, int) and not isinstance(status, bool) else None,
             "kind": str(kind)[:MAX_KIND_CHARS],
+            "meta": meta_dict,
             "expires_at": time.time() + seconds,
         }
         with self._lock:
