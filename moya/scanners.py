@@ -683,10 +683,13 @@ def scan_workflows(root: str, files: list[str]) -> list[Target]:
 # ---------------------------------------------------------------------------
 
 URL_PATTERN = re.compile(r"""https?://[^\s<>"'`\]\)]+""")
+#: Hosts that mean "an example, not a real address". The third entry is a
+#: host name in this skip list, never a socket bind, which is what B104 reads
+#: a bare "0.0.0.0" literal as.
 URL_SKIP_HOSTS = (
     "localhost",
     "127.0.0.1",
-    "0.0.0.0",
+    "0.0.0.0",  # nosec B104
     "example.com",
     "example.org",
     "example.net",
@@ -703,7 +706,14 @@ def looks_like_placeholder(url: str) -> bool:
         # A real URL never carries raw non-ASCII characters; this is a
         # translated placeholder (https://github.com/내이름/내저장소) or an ellipsis.
         return True
-    host = urllib.parse.urlsplit(url).netloc
+    try:
+        host = urllib.parse.urlsplit(url).netloc
+    except ValueError:
+        # A bracketed address that is not valid IPv6 — ``http://[::1]/`` quoted
+        # as text, or a half-written one — is not a link anyone can follow, and
+        # urlsplit refuses it. Treat it like any other example, so one odd
+        # string in a README cannot stop a scan.
+        return True
     if not host or "." not in host.split(":")[0]:
         # "https://" written as an example, or a bare host we cannot query.
         return True

@@ -13,7 +13,8 @@ from moya.scanners import Target
 
 
 def report_with(lang="en", missing=(), dead=(), unknown=(), strict=False):
-    report = Report(root="/tmp/x", files=3, checked=5, elapsed=0.2, lang=lang, strict=strict)
+    # A display-only root: no filesystem path, so this is not a temp directory.
+    report = Report(root="demo-project", files=3, checked=5, elapsed=0.2, lang=lang, strict=strict)
     for target in missing:
         report.missing.append(Finding(target, RegistryResult(False, "not found", 404)))
     for target in dead:

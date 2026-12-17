@@ -116,6 +116,11 @@ class UrlPlaceholderTests(unittest.TestCase):
         ):
             self.assertTrue(looks_like_placeholder(url), url)
 
+    def test_a_bracketed_address_that_is_not_ipv6_is_skipped(self):
+        # urlsplit raises on these; a README must not be able to crash a scan.
+        for url in ("http://[::1]/", "https://[fe80::1"):
+            self.assertTrue(looks_like_placeholder(url), url)
+
     def test_real_urls_are_kept(self):
         self.assertFalse(looks_like_placeholder("https://github.com/hodoi-ing/moya"))
 

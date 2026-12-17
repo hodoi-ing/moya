@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
+# The one module in the package allowed to start a program, and only as an
+# argument list with shell=False (see the module docstring).
+import subprocess  # nosec B404
 import sys
 from dataclasses import dataclass
 
@@ -164,5 +166,8 @@ def run(command: InstallCommand, runner=None) -> int:
 
     if runner is not None:
         return int(runner(list(command.argv)))
-    completed = subprocess.run(list(command.argv), shell=False, check=False)
+    # An argument list, never a shell string: every name was validated as a
+    # registry name first (no dash-prefixed option, no shell character, no path,
+    # no version specifier), so nothing in it can become a second command.
+    completed = subprocess.run(list(command.argv), shell=False, check=False)  # nosec B603
     return int(getattr(completed, "returncode", 1))
