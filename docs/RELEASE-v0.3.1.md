@@ -1,6 +1,6 @@
 ![moya banner](https://raw.githubusercontent.com/hodoi-ing/moya/main/docs/moya-banner.png)
 
-**모야 (moya)** — *"wait, what is this?!\"* — v0.3.1 shows its work. Same checks, same zero dependencies; what is
+**모야 (moya)** — *"wait, what is this?!"* — v0.3.1 shows its work. Same checks, same zero dependencies; what is
 new is the evidence: an external audit with its commands written down, a security policy with a private
 reporting channel, a browser page that the browser itself locks, and release files you can check.
 
