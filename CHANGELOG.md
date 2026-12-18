@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.4.0 — 2026-12-18
+
+The checkup release. One command looks at the whole project the way a health check does — four exams, one score,
+and a prescription for every problem — and the zero-install browser checker gets the same checkup as its fourth
+tab. Still zero dependencies, still read-only.
+
+### Added
+
+- **`moya doctor [path] [--json] [--lang ko|en] [--offline]`** — a whole-project health check in one pass.
+  Four exams run, each read-only and confined to the folder:
+  1. **AI rule and prompt files** — `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`,
+     `.github/copilot-instructions.md`, `prompts/` and the other files an agent reads as instructions, through
+     the same detectors behind `moya prompt`.
+  2. **MCP config files** — `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `claude_desktop_config.json` and
+     friends: unencrypted remote `http` addresses, risky shell patterns (`curl … | sh`, `bash -c`,
+     `powershell -c`, `cmd /c`, `base64 | sh`, `eval/exec`), and hardcoded API keys/tokens
+     (`sk-…`, `sk-ant-…`, `ghp_…`, `github_pat_…`, `AIza…`, `xoxb-…`, `AKIA…`, `npm_…`, `glpat-…`, `hf_…`
+     and `api_key`/`token`/`password` assignments). **A secret value never appears raw in text or JSON** —
+     every match is masked as `sk-12***` at the moment it is recorded, and every emitted string is redacted
+     again before output.
+  3. **Packages, manifests and trap packages** — the existing scanners feed every name from `package.json`,
+     `requirements*.txt`, imports, docs, workflows, Docker files and CDN tags. Online (default) unique names
+     are looked up in parallel through the local TTL cache and judged with the `traps` metadata; `--offline`
+     makes no network call and runs only manifest structure, typo hints and lookalike-pattern checks.
+  4. **Secret files and `.gitignore`** — `.env`, `.env.local`, `.env.production`, `*.pem`, `id_rsa`,
+     `credentials.json` and similar are found by name; `.gitignore` (root and nested, last-match-wins with
+     `!` negation and directory patterns) is checked for coverage, and every uncovered file gets the exact
+     one-line prescription such as `echo '.env' >> .gitignore`.
+  The report gives a health score (0–100), a grade (`HEALTHY` / `WARN` / `CRITICAL`), `[PASS]` / `[WARN]` /
+  `[FAIL]` for each exam and a plain-language prescription per issue, in Korean (default) or English.
+  Exit code `0` for `HEALTHY`, `1` for `WARN`/`CRITICAL`, `2` for a missing folder. Symlinks out of the folder
+  and special files are refused by the existing confined reader; nothing is written.
+- **Browser checker tab 4 — `04 종합 검진 (Project checkup)`** — the same four exams in `docs/index.html`,
+  in Korean and English, with no external library and no change to the Content-Security-Policy. A folder is
+  chosen with `<input type="file" webkitdirectory multiple>` or dropped on the drop zone; the folder is read
+  inside the tab and never uploaded. `node_modules/`, `.git/`, `.venv/` and the other heavy directories are
+  skipped during collection and traversal. Secret files are matched by **name only** — their content is
+  never read or stored. MCP secrets are masked with the same `sk-12***` rule before they reach the DOM.
+  An optional checkbox asks npm/PyPI about package names through the existing name-only checker; a built-in
+  sample folder demonstrates all four exams.
+- **`docs/RELEASE-v0.4.0.md`** — the release body.
+
+### Changed
+
+- `moya --version`, the reports, the action examples and both READMEs are at `0.4.0`; the README example
+  workflows point at `hodoi-ing/moya@v0.4.0`. Both READMEs document `moya doctor` and the browser checkup tab.
+- `SECURITY.md` lists `0.4.x` as the current supported line.
+- `docs/SECURITY_AUDIT.md` gains a 0.4.0 addendum and audit-log row for the new module and tests.
+
+### Tests
+
+- The suite grew from 475 to 522 tests (+47). `tests/test_doctor.py` covers the four axes, both languages,
+  the score/grade/exit codes, every masking shape, generic credential assignments, placeholder values,
+  offline no-network behaviour, online trap metadata, dedupe, gitignore patterns/negation/nesting and
+  symlink/read-only safety. `tests/test_web.py` adds eleven tests for tab 4: tab wiring, the folder picker,
+  engine functions, skipped directories, name-only secret handling, no upload primitives, masking, KO/EN
+  strings, registry reuse and DOM-safe rendering.
+- Bandit 1.9.4 over `moya/` at every severity: **0 findings** (18 modules). The seven Low results in `tests/`
+  remain the documented fake tokens that prove scrubbing works; no new test finding was added.
+- `moya scan . --check-urls` passes on the repository.
+
 ## 0.3.1 — 2026-12-18
 
 The release that shows its work. Same code paths, same zero dependencies — plus an external audit with its

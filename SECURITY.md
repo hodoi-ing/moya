@@ -17,8 +17,9 @@ to tell us if it is wrong.
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| `0.3.x` | ✅ | current line — fixes land here |
-| `0.2.x` | ❌ | upgrade to `0.3.x`; the CSP and the audit record are new in `0.3.1` |
+| `0.4.x` | ✅ | current line — fixes land here |
+| `0.3.x` | ❌ | upgrade to `0.4.x`; `moya doctor` and browser tab 4 are new in `0.4.0` |
+| `0.2.x` | ❌ | upgrade to `0.4.x`; the CSP and the audit record are new in `0.3.1` |
 | `0.1.x` | ❌ | first release, no longer maintained |
 
 moya has no runtime dependencies, so "upgrade" means installing a newer `moya` — nothing else moves with it.
@@ -61,7 +62,7 @@ anyone who follows this policy.
 
 In scope — the code and pages this repository ships:
 
-- `moya/` (scanners, registries, prompts, traps, command firewall, installer, MCP server, CLI);
+- `moya/` (scanners, registries, prompts, traps, command firewall, installer, MCP server, doctor, CLI);
 - `docs/index.html` — the zero-install browser checker served at <https://hodoi-ing.github.io/moya/>;
 - `action.yml` and the composite-action entry point;
 - packaging (`pyproject.toml`) and anything that decides what a wheel built from this repository puts on a
@@ -140,9 +141,9 @@ Claims are worth what their evidence is. These are the checks, and where to read
 | Claim | Evidence |
 | --- | --- |
 | the rules above hold in the code | `tests/test_security.py` — 45 tests pinning the address policy, the redirect policy, the path confinement, token scrubbing, the one-subprocess rule and the cache permissions |
-| the browser page is locked | `tests/test_web.py` — 38 tests, including 10 that parse the delivered CSP: `default-src 'none'`, `connect-src` equal to the three registries, no wildcard, no external script/frame/font, forms and `<base>` closed, Trusted Types required, and the page's own allowlist in step with the header |
+| the browser page is locked | `tests/test_web.py` — 49 tests, including 10 that parse the delivered CSP: `default-src 'none'`, `connect-src` equal to the three registries, no wildcard, no external script/frame/font, forms and `<base>` closed, Trusted Types required, and the page's own allowlist in step with the header. Eleven more cover tab 4 (folder picker, name-only secret handling, masking, no upload primitives, DOM-safe rendering) |
 | no known static-analysis finding | [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) — Bandit 1.9.4, `bandit -r moya -ll`: **0 issues** (3 annotated false positives/by-design, each with its reason), Python 3.12 |
-| the whole suite passes | `python -m unittest discover -s tests` — 475 tests, no network needed; CI runs it on Python 3.11, 3.12 and 3.13 |
+| the whole suite passes | `python -m unittest discover -s tests` — 522 tests, no network needed; CI runs it on Python 3.11, 3.12 and 3.13 |
 | moya does not break its own rules | `python -m moya scan . --check-urls` in CI ("self scan"), exit code 0 |
 | the released files are the tested files | `SHA256SUMS.txt` attached to every release from `v0.3.1`, see below |
 
@@ -150,7 +151,7 @@ Reproduce all of it in a few seconds:
 
 ```bash
 git clone https://github.com/hodoi-ing/moya && cd moya
-python -m unittest discover -s tests -v          # 475 tests
+python -m unittest discover -s tests -v          # 522 tests
 python -m moya scan . --check-urls               # self scan
 python -m venv .venv && .venv/bin/pip install bandit
 .venv/bin/bandit -r moya -ll                     # 0 issues
@@ -167,7 +168,7 @@ From `v0.3.1` each release carries **`SHA256SUMS.txt`** beside the built artifac
 distribution). To check a download:
 
 ```bash
-gh release download v0.3.1 -R hodoi-ing/moya -p 'moya_check-0.3.1*' -p SHA256SUMS.txt
+gh release download v0.4.0 -R hodoi-ing/moya -p 'moya_check-0.4.0*' -p SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt        # or: shasum -a 256 -c SHA256SUMS.txt
 ```
 
@@ -177,7 +178,7 @@ from the tag; compare them against the tag's tree if you need to, or build from 
 
 ## 한국어 요약
 
-- **지원 버전**: `0.3.x`만 지원합니다. `0.2.x` 이하는 `0.3.x`로 올려 주세요.
+- **지원 버전**: `0.4.x`만 지원합니다. `0.3.x` 이하는 `0.4.x`로 올려 주세요.
 - **취약점 제보**: 공개 이슈 대신 GitHub 비공개 제보
   (<https://github.com/hodoi-ing/moya/security/advisories/new>)를 써 주세요. 버전·재현 방법·공격자가 얻는
   것을 적어 주시면 3일 안에 답하고 7일 안에 첫 판단을 드립니다. 고친 뒤(또는 90일 뒤) 공개하고, 원하시면
@@ -188,6 +189,6 @@ from the tag; compare them against the tag's tree if you need to, or build from 
   `moya install` 한 곳에서 인자 목록으로만 · 사설/루프백/메타데이터 주소 차단과 리다이렉트 재검사 · 검사한
   폴더 밖은 읽지 않음 · 토큰은 헤더로만 보내고 결과에서 지움 · 캐시에 비밀 값 없음 · 출력은 제어 문자를 지운
   뒤 · 브라우저 페이지는 DOM 싱크 0개에 CSP로 세 레지스트리 외 연결 차단.
-- **검증**: `tests/test_security.py`(45개)·`test_web.py`(38개, CSP 10개 포함), 전체 475개 테스트, Bandit 0건
+- **검증**: `tests/test_security.py`(45개)·`test_web.py`(49개, CSP 10개·종합 검진 탭 11개 포함), 전체 522개 테스트, Bandit 0건
   ([docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md)), 자체 검사(`moya scan . --check-urls`), 릴리스마다
   `SHA256SUMS.txt` 첨부(`sha256sum -c SHA256SUMS.txt`).

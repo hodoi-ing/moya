@@ -218,8 +218,24 @@ What this audit does **not** show, said plainly:
 - **재현**: 위 "How to verify this record"의 다섯 줄이면 같은 결과가 나옵니다. 전체 475개 테스트 통과,
   `moya scan . --check-urls` 통과(exit 0), 브라우저 검사기는 CSP로 세 레지스트리 외 연결을 차단합니다.
 
+## 0.4.0 addendum — `moya doctor` and browser tab 4
+
+- Shipped package: `moya/*.py` — 17 modules, 8,053 lines (new `moya/doctor.py`, 1,309 lines; `cli.py` grew by 37).
+- Bandit 1.9.4, `bandit -r moya -l` and `bandit -r moya -ll`: **0 findings** at every severity. The same three
+  `moya/` annotations remain; `doctor.py` adds one `# nosec B104` on `"0.0.0.0"`, a string compared against a
+  URL host-name, never a bind, and names its message-table keys so B105 does not misread them as passwords.
+- Whole repository `bandit -r . -l`: the same 7 Low in `tests/` documented above (deliberate fake tokens).
+  `tests/test_doctor.py` adds no finding — its sample tokens are assembled from concatenated literals and its
+  assertions are that they never reach output.
+- Tests: 522 (`tests/test_doctor.py` 36; `tests/test_web.py` 49 — 11 of them new for tab 4).
+- Browser tab 4 adds no host, no second `fetch(` call, no DOM sink and no upload primitive (`XMLHttpRequest`,
+  `FormData`, `sendBeacon`); the CSP, DOM-sink, HTML-comment and invisible-character tests still pass. Secret
+  files are matched by name only (`doctorNeedsText` refuses them before any read), and MCP key values are
+  masked (`sk-12***`) before they are stored in a result object.
+
 ## Audit log
 
 | Date | Version | Tool | Result |
 | --- | --- | --- | --- |
+| 2026-12-18 | 0.4.0 | Bandit 1.9.4 / CPython 3.12.16 | 0 findings in `moya/` (17 modules, 8,053 lines); 7 Low in `tests/` unchanged; doctor masks secrets and never reads secret-file bodies |
 | 2026-12-18 | 0.3.1 | Bandit 1.9.4 / CPython 3.12.16 | 0 findings; 3 annotated (B404, B603, B104); 7 Low in test fixtures; CSP added to the browser page |

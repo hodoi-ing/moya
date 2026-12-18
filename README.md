@@ -78,10 +78,12 @@ You do not need a terminal, and you do not need to install anything. You need a 
 browser. This works the same whether you write code yourself or let an AI write all of it.
 
 **Try it in your browser — no install:** open the **[moya web checker](https://hodoi-ing.github.io/moya/)**.
-Three tabs, nothing to set up. Paste a prompt to see whether it carries invisible characters, a send-away
+Four tabs, nothing to set up. Paste a prompt to see whether it carries invisible characters, a send-away
 command or a replaced instruction; paste `package.json`, `requirements.txt` or a list of names to see
 which ones actually exist and which look like traps; paste a command an AI gave you to read it before it
-runs. Prompts and commands never leave the tab, and the package tab asks the registry about the name only.
+runs; or pick a project folder in **04 Project checkup** and get the same four-exam `moya doctor` health
+report without sending the folder anywhere. Prompts and commands never leave the tab, and the package tab
+asks the registry about the name only.
 
 **Or add moya to a project,** so every push is checked:
 
@@ -107,7 +109,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: hodoi-ing/moya@v0.3.1
+      - uses: hodoi-ing/moya@v0.4.0
 ```
 
 **5.** Click **Commit changes…**, then **Commit changes** again.
@@ -165,7 +167,7 @@ Real output from a small project where an AI invented names in a package file, a
 workflow:
 
 ```text
-moya v0.3.1 · 모야 — is everything in this repo real?
+moya v0.4.0 · 모야 — is everything in this repo real?
 checking . · 6 files
 
 ❌ Not found — most likely invented by an AI. Do not install it.
@@ -232,6 +234,7 @@ moya --format github  # ::error file=package.json,line=6::… annotations on the
 | `moya prompt [file \| --text "…" \| -]` | check a copied prompt before you paste it into an AI |
 | `moya cmd "<command>" \| -` | read a command an AI gave you before you run it, and check every name inside it |
 | `moya install NAME… [--ecosystem pypi\|npm] [--force] [--dry-run]` | check the names first, then install them with pip or npm |
+| `moya doctor [path] [--json] [--lang ko\|en] [--offline]` | whole-project checkup: AI rule files, MCP configs, packages and secret files, with a health score and grade |
 | `moya mcp` | run a Model Context Protocol server on stdin/stdout for Codex, Claude Code and Cursor |
 
 | Option | What it does |
@@ -366,7 +369,7 @@ cat prompt.md | moya prompt -   # or through a pipe
 ```
 
 ```text
-moya v0.3.1 · moya prompt — is this text safe to paste into an AI?
+moya v0.4.0 · moya prompt — is this text safe to paste into an AI?
 checking the text you gave me · 12 lines
 
 ❌ Dangerous pattern found — do not paste this.
@@ -496,6 +499,48 @@ The ecosystem is guessed from the folder — `requirements.txt` / `pyproject.tom
 
 ---
 
+## Whole-project checkup: `moya doctor`
+
+`moya doctor` runs four checkups over a project folder in one pass, the way a health check looks at more than
+one number:
+
+```bash
+moya doctor                # Korean report by default
+moya doctor . --lang en
+moya doctor . --json       # one JSON object: score, grade, axes[], issues[]
+moya doctor . --offline    # no network: structure, typo and lookalike checks only
+```
+
+| Exam | What it looks for |
+| --- | --- |
+| ① AI rule and prompt files | `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `prompts/` — the same detectors as `moya prompt` |
+| ② MCP config files | `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `claude_desktop_config.json` — unencrypted `http` servers, `curl … \| sh` / `bash -c` commands, hardcoded keys. Every key is shown masked (`sk-12***`), never in full |
+| ③ Packages and manifests | `package.json`, `requirements*.txt` — online: every name checked in parallel with the local cache and trap signals; `--offline`: structure, typo hints and lookalike patterns |
+| ④ Secret files and `.gitignore` | `.env`, `.env.local`, `*.pem`, `id_rsa`, `credentials.json` … that `.gitignore` does not cover — each with the exact one-line command to ignore it (`echo '.env' >> .gitignore`) |
+
+The report ends in a health score (0–100) and a grade — `HEALTHY`, `WARN` or `CRITICAL` — with `[PASS]` /
+`[WARN]` / `[FAIL]` for each exam and one plain-language prescription per issue:
+
+```text
+moya v0.4.0 · 🩺 moya doctor — whole-project health check
+checking . · 12 files · online — registry checks use the local cache
+
+Health score 75/100 · grade CRITICAL
+CRITICAL — fix the FAIL items before you push.
+
+[FAIL] ② MCP config files · 0/25
+   ❌ MCP config has what looks like a hardcoded secret (OpenAI-style key sk-12***) — anyone who sees this file gets the key
+      where: .mcp.json:4
+      next: Delete the key and read it from an environment variable such as ${API_KEY}; if the file was ever pushed, revoke and re-issue the key.
+```
+
+Exit code `0` for `HEALTHY`, `1` for `WARN` or `CRITICAL`, `2` when the folder does not exist. Doctor only reads
+files: nothing is installed or changed, symlinks out of the folder are not followed, and secret values are masked
+in text and JSON alike. The browser checker's **04 Project checkup** tab runs the same four exams on a folder you
+pick, inside the tab, and never uploads a file.
+
+---
+
 ## Teach your AI agent before it writes the code
 
 The cheapest fix is the one that happens before the install:
@@ -509,7 +554,7 @@ moya adds one short block between `<!-- moya:begin -->` and `<!-- moya:end -->`,
 twice changes nothing, and a file that already has rules of its own keeps every word:
 
 ```text
-moya v0.3.1 · moya init — teach your AI assistant to check names
+moya v0.4.0 · moya init — teach your AI assistant to check names
 target: all
 
   ✅ created AGENTS.md
@@ -557,7 +602,7 @@ waiting for you to run anything.
 ## The GitHub Action, in full
 
 ```yaml
-- uses: hodoi-ing/moya@v0.3.1
+- uses: hodoi-ing/moya@v0.4.0
   with:
     path: "."              # folder to check
     lang: "ko"             # en (default) or ko
@@ -759,7 +804,7 @@ AI가 코드를 써 주면 그럴듯해 보이지만, 없는 패키지 이름·�
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.3.1
+         - uses: hodoi-ing/moya@v0.4.0
    ```
 
 5. **Actions** 탭에서 **moya**를 엽니다. ✅면 안전, ❌면 **Summary** 화면의 표나 로그에 파일·줄 번호와 함께

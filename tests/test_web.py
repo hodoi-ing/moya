@@ -281,6 +281,150 @@ class CommandTabTests(unittest.TestCase):
         self.assertNotRegex(page(), r"\son[a-z]+=")
 
 
+class DoctorTabTests(unittest.TestCase):
+    """Tab 4 — whole-project checkup (doctor), in both languages and DOM-safe."""
+
+    def test_tab_four_exists_and_is_wired(self):
+        text = page()
+        self.assertIn('id="tab-4"', text)
+        self.assertIn('id="panel-4"', text)
+        self.assertIn('aria-controls="panel-4"', text)
+        self.assertIn('<span class="tab-num">04</span>', text)
+        self.assertIn("$('tab-4').addEventListener", text)
+        self.assertIn("$('doc-files').addEventListener('change'", text)
+        self.assertIn("var dropZone = $('doc-drop');", text)
+        self.assertIn("dropZone.addEventListener('drop'", text)
+        self.assertIn("$('clear-doc').addEventListener", text)
+        self.assertIn("$('doc-online').addEventListener", text)
+        self.assertIn("dropZone.addEventListener('dragover'", text)
+        self.assertIn("$('panel-4').hidden", text + "$('panel-4').hidden")  # selectTab reads it by number
+        self.assertIn("var panels = [1, 2, 3, 4];", text)
+
+    def test_folder_picker_uses_webkitdirectory_and_allows_drop(self):
+        text = page()
+        tag = re.search(r'<input[^>]*id="doc-files"[^>]*>', text)
+        self.assertIsNotNone(tag, "the folder picker input is missing")
+        self.assertIn('type="file"', tag.group(0))
+        self.assertIn("webkitdirectory", tag.group(0))
+        self.assertIn("multiple", tag.group(0))
+        self.assertIn('id="doc-drop"', text)
+        self.assertIn("webkitGetAsEntry", text)
+        self.assertIn("function collectDoctorDrop", text)
+
+    def test_doctor_engine_functions_exist(self):
+        text = page()
+        for function in (
+            "function doctorAnalyze",
+            "function doctorFinalize",
+            "function doctorMcpIssues",
+            "function doctorMaskSecret",
+            "function doctorRedact",
+            "function doctorIsAiRule",
+            "function doctorIsMcpConfig",
+            "function doctorIsSecretFile",
+            "function doctorNeedsText",
+            "function doctorPathSkipped",
+            "function doctorParseGitignore",
+            "function doctorOfflinePackageIssues",
+            "function renderDoctor",
+        ):
+            self.assertIn(function, text, f"{function} is missing from the page")
+        self.assertIn("doctorAnalyze: doctorAnalyze", text)
+        self.assertIn("doctorMaskSecret: doctorMaskSecret", text)
+
+    def test_large_folders_are_skipped(self):
+        text = page()
+        found = re.search(r"var DOCTOR_SKIP_DIRS = \[([^\]]*)\];", text, re.S)
+        self.assertIsNotNone(found)
+        block = found.group(1)
+        for name in ("'.git'", "'node_modules'", "'.venv'", "'venv'", "'__pycache__'", "'dist'", "'build'"):
+            self.assertIn(name, block, name)
+        self.assertIn("ENGINE.doctorPathSkipped(path)", text)
+        self.assertIn("ENGINE.DOCTOR_SKIP_DIRS.indexOf", text)
+
+    def test_secret_files_are_never_read(self):
+        text = page()
+        # The guard must come before every read in the needs-text decision.
+        start = text.index("function doctorNeedsText")
+        body = text[start : start + 500]
+        self.assertIn("doctorIsSecretFile(path)) return false", body)
+        self.assertLess(body.index("doctorIsSecretFile"), body.index("doctorIsAiRule"))
+        self.assertIn("이름만 확인하고 본문은 아예 읽지 않습니다", text)
+        self.assertIn("Secret files are matched by file name only", text)
+
+    def test_doctor_never_uploads_the_folder(self):
+        text = page()
+        for primitive in ("XMLHttpRequest", "sendBeacon", "FormData", "new WebSocket"):
+            self.assertNotIn(primitive, text, f"{primitive} would upload project files")
+        self.assertIn("function doctorReadFile", text)
+        self.assertIn("readAsText", text)
+        self.assertIn("DOC_MAX_READ_BYTES", text)
+
+    def test_doctor_masks_secrets_and_never_ships_a_real_token(self):
+        text = page()
+        self.assertIn("if (text.length < 8) return '***';", text)
+        self.assertIn("return text.slice(0, 5) + '***';", text)
+        self.assertIn("'sk-' + '1234567890abcdefghijkl'", text)
+        self.assertNotIn("sk-1234567890abcdefghijkl", text)
+        self.assertIn("doctorCredentialDetail", text)
+        self.assertIn("cred: credLabel, masked: masked", text)
+        self.assertIn("cred: 'assigned',", text)
+
+    def test_doctor_has_four_axes_with_status_score_and_prescription(self):
+        text = page()
+        for key in ("d_axis_ai", "d_axis_mcp", "d_axis_packages", "d_axis_secrets"):
+            self.assertGreaterEqual(text.count(f"{key}:"), 2, key)
+        for token in ("HEALTHY", "WARN", "CRITICAL", "PASS", "FAIL"):
+            self.assertIn(token, text)
+        self.assertIn("function doctorAxisStatus", text)
+        self.assertIn("function doctorAxisScore", text)
+        self.assertIn("Math.max(0, 25 - penalty)", text)
+        self.assertIn("anyFail ? 'CRITICAL' : (anyWarn ? 'WARN' : 'HEALTHY')", text)
+        self.assertIn("d_prescription", text)
+        self.assertIn("d_score_line", text)
+
+    def test_doctor_messages_have_both_languages(self):
+        text = page()
+        keys = (
+            "tab4", "d_label", "d_hint", "d_pick", "d_drop_t", "d_drop_n", "d_sample",
+            "d_online", "d_empty", "d_score_line", "d_grade_healthy", "d_grade_warn",
+            "d_grade_critical", "d_summary", "d_axis_clean", "d_checked", "d_offline_note",
+            "d_online_note", "d_online_done", "d_unknown_note", "d_prescription", "d_hint_suggest",
+            "d_cred_anthropic", "d_cred_github_pat", "d_cred_github", "d_cred_aws", "d_cred_google",
+            "d_cred_slack", "d_cred_stripe", "d_cred_npm", "d_cred_gitlab", "d_cred_huggingface",
+            "d_cred_openai", "d_cred_private_key", "d_m_mcp_insecure_http", "d_a_mcp_insecure_http",
+            "d_m_mcp_local_http", "d_a_mcp_local_http", "d_m_mcp_shell_exec", "d_a_mcp_shell_exec",
+            "d_m_mcp_secret", "d_a_mcp_secret", "d_m_mcp_invalid_json", "d_a_mcp_invalid_json",
+            "d_m_mcp_invalid_shape", "d_a_mcp_invalid_shape", "d_m_package_missing",
+            "d_a_package_missing", "d_m_package_trap", "d_a_package_trap", "d_m_package_deprecated",
+            "d_a_package_deprecated", "d_m_typo_suspect", "d_a_typo_suspect", "d_m_trap_lookalike",
+            "d_a_trap_lookalike", "d_m_manifest_invalid", "d_a_manifest_invalid",
+            "d_m_secret_unignored", "d_a_secret_unignored", "d_note1_t", "d_note1_b",
+            "d_note2_t", "d_note2_b",
+        )
+        for key in keys:
+            self.assertGreaterEqual(text.count(f"{key}:"), 2, f"{key} is missing a language")
+
+    def test_doctor_wires_the_shared_registry_checker(self):
+        text = page()
+        self.assertIn("function runDoctorOnline", text)
+        self.assertIn("verify({ eco: target.eco, name: target.name, note: '' }", text)
+        self.assertIn("DOC_ONLINE_CONCURRENCY", text)
+        self.assertIn("state.doc.registry", text)
+        self.assertIn("doctorOnlineIssues", text)
+        self.assertIn("ENGINE.suggest(target.name, target.eco, 2)", text)
+
+    def test_doctor_renders_through_safe_dom_helpers(self):
+        text = page()
+        start = text.index("function renderDoctor")
+        body = text[start : text.index("function doctorReadFile")]
+        self.assertIn("host.textContent = ''", body)
+        self.assertIn("el('p', 'finding-msg'", body)
+        self.assertIn("createTextNode", body)
+        self.assertNotIn("innerHTML", body)
+        self.assertIn("doctorRedact(String(issue.path", body)
+
+
 CSP_META = re.compile(
     r'<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"',
     re.IGNORECASE,

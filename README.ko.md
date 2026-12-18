@@ -48,7 +48,7 @@ moya는 **남이 만든 저장소**를 읽고, 누구나 프롬프트를 붙여 
 터미널을 열 필요가 없습니다. GitHub 웹사이트에서 클릭 몇 번이면 끝납니다.
 
 **설치 없이 바로 써 보기 — [브라우저 검사기](https://hodoi-ing.github.io/moya/)**
-프롬프트를 붙여 넣으면 숨은 문자·자료 유출·지시 덮어쓰기를, `package.json`·`requirements.txt`·이름 목록을 붙여 넣으면 그 이름이 실제로 있는지 확인합니다. 세 번째 탭에서는 AI가 준 명령어 한 줄을 실행 전에 읽어 봅니다. 프롬프트와 명령어는 이 탭을 떠나지 않고, 패키지 탭은 레지스트리에 이름만 물어봅니다.
+프롬프트를 붙여 넣으면 숨은 문자·자료 유출·지시 덮어쓰기를, `package.json`·`requirements.txt`·이름 목록을 붙여 넣으면 그 이름이 실제로 있는지 확인합니다. 세 번째 탭에서는 AI가 준 명령어 한 줄을 실행 전에 읽어 봅니다. 네 번째 탭(**04 종합 검진**)에서는 프로젝트 폴더를 고르거나 끌어다 놓기만 하면 AI 규칙 파일·MCP 설정·패키지·비밀키 파일을 브라우저 안에서 한 번에 검진하고 건강 점수와 처방전을 보여 줍니다. 프롬프트·명령어·폴더는 이 탭을 떠나지 않고, 패키지 탭은 레지스트리에 이름만 물어봅니다.
 
 **아니면 내 저장소에 moya를 붙이려면** 아래를 따라 하세요.
 
@@ -72,7 +72,7 @@ moya는 **남이 만든 저장소**를 읽고, 누구나 프롬프트를 붙여 
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.3.1
+         - uses: hodoi-ing/moya@v0.4.0
    ```
 
 5. 아래로 내려 **Commit changes…** → **Commit changes**를 누릅니다.
@@ -161,6 +161,7 @@ moya --lang ko
 | `moya mcp` | AI 앱(Codex·Claude Code·Cursor)이 직접 부를 수 있게 MCP 서버로 실행 |
 | `moya cmd "<명령어>" \| -` | AI가 준 명령어를 실행 전에 읽고, 안에 나온 패키지·주소까지 확인 |
 | `moya install 이름… [--ecosystem pypi\|npm] [--force] [--dry-run]` | 이름을 먼저 확인한 뒤 pip·npm으로 설치 |
+| `moya doctor [폴더] [--json] [--lang ko\|en] [--offline]` | AI 규칙 파일·MCP 설정·패키지·비밀키 파일을 한 번에 검진하고 점수·등급·처방전 출력 |
 
 | 옵션 | 설명 |
 | --- | --- |
@@ -295,7 +296,33 @@ moya install --dry-run requests          # 확인만 하고 계획을 보여 줌
 
 ---
 
-## 8. AI에게 미리 가르치기 (`moya init`)
+## 8. 프로젝트 종합 검진 (`moya doctor`)
+
+`moya doctor`는 병원 건강검진처럼 프로젝트 폴더를 네 가지 축으로 한 번에 진단합니다.
+
+```bash
+moya doctor                # 기본 한국어 보고서
+moya doctor . --lang en
+moya doctor . --json       # 점수·등급·축별 결과·문제 목록을 JSON 한 객체로
+moya doctor . --offline    # 네트워크 없이 구조·오타·흉내 낸 이름만 검사
+```
+
+| 검진 축 | 보는 것 |
+| --- | --- |
+| ① AI 규칙·프롬프트 파일 | `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `prompts/` — `moya prompt`와 같은 탐지기 |
+| ② MCP 설정 파일 | `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `claude_desktop_config.json` — 암호화되지 않은 `http` 주소, `curl … \| sh` · `bash -c` 같은 셸 실행, 하드코딩된 키. 키는 항상 `sk-12***`처럼 가려서 보여 주고 원문은 절대 출력하지 않습니다 |
+| ③ 패키지·매니페스트 | `package.json`, `requirements*.txt` — 온라인: 모든 이름을 로컬 캐시와 함께 병렬로 확인하고 함정 신호까지 판단. `--offline`: 구조·오타 의심·흉내 낸 이름 패턴 |
+| ④ 비밀키 파일·`.gitignore` | `.env`, `.env.local`, `*.pem`, `id_rsa`, `credentials.json` 등이 있는데 `.gitignore`가 막지 않으면 경고하고, 바로 따라 할 한 줄 처방전(`echo '.env' >> .gitignore`)을 보여 줍니다 |
+
+보고서 맨 위에 건강 점수(0~100)와 등급(`HEALTHY` / `WARN` / `CRITICAL`)이 나오고, 축마다 `[PASS]` /
+`[WARN]` / `[FAIL]`과 문제별 처방전이 붙습니다. 종료 코드는 `HEALTHY`면 `0`, `WARN`·`CRITICAL`이면 `1`,
+폴더가 없으면 `2`입니다. doctor는 파일을 읽기만 하고, 폴더 밖을 가리키는 심볼릭 링크는 따라가지 않으며,
+비밀 값은 텍스트와 JSON 모두에서 가립니다. 브라우저 검사기의 **04 종합 검진** 탭에서도 같은 네 가지
+검진을 폴더 선택·끌어다 놓기로 브라우저 안에서만 돌릴 수 있습니다(파일 업로드 없음).
+
+---
+
+## 9. AI에게 미리 가르치기 (`moya init`)
 
 ```bash
 moya init                 # AGENTS.md, CLAUDE.md, .cursorrules 세 파일
@@ -310,7 +337,7 @@ AI 앱에서 직접 부르게 하려면 `moya mcp`를 MCP 서버로 등록합니
 
 ---
 
-## 9. 보안
+## 10. 보안
 
 moya는 **남이 만든 저장소**를 읽으면서 실행되므로, 그 안의 파일과 링크를 믿지 않는 것을 원칙으로 합니다.
 
@@ -340,7 +367,7 @@ moya는 **남이 만든 저장소**를 읽으면서 실행되므로, 그 안의 
 
 ---
 
-## 10. moya가 조용히 넘어가는 것
+## 11. moya가 조용히 넘어가는 것
 
 거짓 경보는 초보자에게 특히 나쁘므로, 확실하지 않으면 말하지 않습니다.
 
@@ -353,7 +380,7 @@ moya는 **남이 만든 저장소**를 읽으면서 실행되므로, 그 안의 
   (`ghcr.io`, `quay.io`, 사내 레지스트리) → 경고하지 않고 건너뜀
 - 같은 이름이 여러 파일에 있어도 조회는 한 번만
 
-## 11. 아직 못 하는 것
+## 12. 아직 못 하는 것
 
 - **이름**이 있는지만 봅니다. npm·PyPI 패키지의 버전(`^9.9.9`)이 실제로 있는지는 보지 않습니다
   (도커 **태그**는 확인합니다).

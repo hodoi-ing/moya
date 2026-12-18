@@ -25,6 +25,7 @@ from . import __version__
 from . import agentfiles
 from . import cdn
 from . import command as firewall
+from . import doctor as project_doctor
 from . import install as installer
 from . import mcp as mcp_server
 from . import similar
@@ -1449,6 +1450,21 @@ def build_parser() -> argparse.ArgumentParser:
     prompt_parser.add_argument("--text", default=None, metavar="TEXT", help="the prompt text itself, in quotes")
     prompt_parser.add_argument("--lang", default=None, metavar="en|ko", help="language of the report: en or ko")
     prompt_parser.add_argument("--json", action="store_true", help="machine-readable output")
+
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="one-pass project health check: AI rule files, MCP configs, packages and secret files",
+    )
+    doctor_parser.add_argument("path", nargs="?", default=".", help="project folder (default: .)")
+    doctor_parser.add_argument("--json", action="store_true", help="machine-readable output")
+    doctor_parser.add_argument(
+        "--lang", default=None, metavar="ko|en", help="language of the report: ko (default) or en"
+    )
+    doctor_parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="skip registry lookups and run only the local structure, typo and trap-pattern checks",
+    )
     return parser
 
 
@@ -1465,6 +1481,7 @@ def _with_default_command(argv: list[str]) -> list[str]:
         "prompt",
         "cmd",
         "install",
+        "doctor",
         "-h",
         "--help",
         "--version",
@@ -1543,6 +1560,24 @@ def render_prompt_report(findings: list[RiskFinding], source: str, lines: int, l
     return render_prompt(findings, source, lines, lang)
 
 
+def _run_doctor(args, client: RegistryClient | None = None) -> int:
+    lang = args.lang if args.lang in LANGUAGES else "ko"
+    root = os.path.abspath(args.path)
+    if not os.path.isdir(root):
+        print(f"moya: no such folder: {args.path}", file=sys.stderr)
+        return 2
+    try:
+        report = project_doctor.run_doctor(root, lang=lang, offline=args.offline, client=client)
+    except FileNotFoundError:
+        print(f"moya: no such folder: {args.path}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(project_doctor.doctor_payload(report), ensure_ascii=False, indent=2))
+    else:
+        print(project_doctor.render_doctor(report))
+    return 0 if report.grade == "HEALTHY" else 1
+
+
 def _run_prompt(args) -> int:
     lang = args.lang if args.lang in LANGUAGES else "en"
     if args.text is not None:
@@ -1600,6 +1635,8 @@ def main(argv: list[str] | None = None, *, client: RegistryClient | None = None,
         return _run_mcp()
     if args.command == "prompt":
         return _run_prompt(args)
+    if args.command == "doctor":
+        return _run_doctor(args, client)
     if args.command == "cmd":
         return _run_cmd(args, _prepare(os.getcwd()), client)
     if args.command == "install":
