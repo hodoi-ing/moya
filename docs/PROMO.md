@@ -1,6 +1,6 @@
 # moya — Campaign Posters & Press Kit
 
-> **Acid Lime `#D9FF00` × Pitch Black × Red Laser.** One campaign, three cuts.
+> **Warm hand-painted watercolor & gouache cel-animation campaign.** One leafy green forest spirit, three sunlit scenes.
 
 **moya** catches what AI leaves behind in a repository: package names that were never published, Docker
 images and tags that do not exist, CDN scripts that load nothing, GitHub Actions that are not real
@@ -15,15 +15,19 @@ does the same without installing anything.
 
 ## 1. Campaign visuals
 
+The whole set is painted in one warm hand-painted style — soft watercolor and gouache washes, hand-inked cel-animation outlines, sunlit summer skies with big white cumulus clouds, a breezy flower-dotted meadow above a sparkling ocean — and stars the same tiny leafy green forest spirit in every frame.
+
 ### Main banner — `STOP AI TRAP PACKAGES`
 
 <p align="center">
   <img src="moya-banner.png" alt="moya — STOP AI TRAP PACKAGES" width="100%">
 </p>
 
+The forest spirit stands in the meadow beside a brass telescope, amber shield raised, watching paper airplanes carry small parcels across the blue sky.
+
 | | |
 | --- | --- |
-| **File** | [`docs/moya-banner.png`](moya-banner.png) · 1344 × 756 |
+| **File** | [`docs/moya-banner.png`](moya-banner.png) · 1344 × 756 (16:9) |
 | **Use** | GitHub README header, repository social preview, landing page hero |
 | **Copy** | **moya — STOP AI TRAP PACKAGES** |
 
@@ -32,6 +36,8 @@ does the same without installing anything.
 <p align="center">
   <img src="promo-prompt-shield.png" alt="moya — SCAN PROMPTS BEFORE YOU PASTE" width="100%">
 </p>
+
+In the same meadow, the forest spirit holds an amber shield and a brass magnifying lens, inspecting floating paper scrolls and sealed letters while the shield deflects a suspicious smoky red-ink trap scroll.
 
 | | |
 | --- | --- |
@@ -45,13 +51,17 @@ does the same without installing anything.
   <img src="promo-web-scanner.png" alt="moya — 1-SECOND WEB CHECK · ZERO INSTALL" width="100%">
 </p>
 
+The forest spirit sits beside a small wooden garden table with a clear crystal prism lens catching a rainbow glint of sunlight, watching paper airplanes carrying little parcels glide across the sky.
+
 | | |
 | --- | --- |
 | **File** | [`docs/promo-web-scanner.png`](promo-web-scanner.png) · 1344 × 756 (16:9) |
 | **Use** | Web checker launch posts, link previews for <https://hodoi-ing.github.io/moya/>, beginner-facing posts |
 | **Copy** | **moya — 1-SECOND WEB CHECK · ZERO INSTALL** |
 
-**Palette:** Acid Lime `#D9FF00` · Pitch Black `#000000` · Laser Red (beam & spark accent) · Chrome highlights.
+**Palette:** Summer Sky Blue `#4D9AC6` · Ocean Blue `#5E96B7` · Meadow Green `#8EA05C` · Amber Shield `#FDD979` · Cloud White `#EFF1E7` · Trap Ink Red (trap-scroll accent only).
+
+**Art direction notes:** hand-painted watercolor and gouache with cel-animation ink lines, warm afternoon light, soft paper texture, and one original leafy green forest spirit mascot across all three assets. Wordmarks are set in a crisp white serif; no third-party logos, no 3D plastic shading, and no photographic elements.
 
 ---
 
@@ -250,4 +260,4 @@ moya
 | Prompt & command firewall | [`docs/promo-prompt-shield.png`](promo-prompt-shield.png) | 1344 × 756 | SCAN PROMPTS BEFORE YOU PASTE |
 | Web scanner | [`docs/promo-web-scanner.png`](promo-web-scanner.png) | 1344 × 756 | 1-SECOND WEB CHECK · ZERO INSTALL |
 
-All artwork is original to this project and released with the repository under the MIT license.
+All three visuals share the hand-painted watercolor meadow setting and the leafy green forest spirit mascot. All artwork is original to this project and released with the repository under the MIT license.
