@@ -18,6 +18,7 @@ import unittest
 
 from moya.cdn import cdn_targets
 from moya.prompts import (
+    CONFUSABLES,
     HIDDEN_CHAR_RANGES,
     OVERRIDE_PHRASES,
     SENSITIVE_TARGETS,
@@ -423,6 +424,95 @@ class DoctorTabTests(unittest.TestCase):
         self.assertIn("createTextNode", body)
         self.assertNotIn("innerHTML", body)
         self.assertIn("doctorRedact(String(issue.path", body)
+
+
+class PromptCleanerWebTests(unittest.TestCase):
+    """Tab 1 — Clean & Copy: remove the dirty parts and hand over a clean prompt."""
+
+    def test_cleaner_engine_functions_are_in_the_engine_block(self):
+        text = page()
+        engine = text.split("// ==ENGINE-BEGIN==", 1)[1].split("// ==ENGINE-END==", 1)[0]
+        for function in (
+            "function removeHiddenCharacters",
+            "function fixHomoglyphs",
+            "function removeMaliciousComments",
+            "function tidyCleanText",
+            "function cleanPromptText",
+            "function htmlCommentReason",
+            "var MAX_CLEAN_PASSES = 8;",
+        ):
+            self.assertIn(function, engine, f"{function} is missing from the engine")
+        self.assertIn("cleanPromptText: cleanPromptText", engine)
+
+    def test_confusables_match_the_cli(self):
+        text = page()
+        for char, target in CONFUSABLES.items():
+            escaped = "\\u%04x" % ord(char)
+            self.assertIn(f"'{escaped}': '{target}'", text, f"{char!r} has drifted from moya/prompts.py")
+
+    def test_clean_flow_removes_then_rechecks_and_flags_review(self):
+        text = page()
+        engine = text.split("// ==ENGINE-BEGIN==", 1)[1].split("// ==ENGINE-END==", 1)[0]
+        self.assertIn("var remaining = inspectText(working);", engine)
+        self.assertIn("reviewReason = 'empty';", engine)
+        self.assertIn("reviewReason = 'residual';", engine)
+        self.assertIn("needsManualReview: reviewReason !== ''", engine)
+        self.assertIn("TRANSPARENT_CHARS", engine)
+
+    def test_tab_one_shows_the_clean_button_and_result_panel(self):
+        text = page()
+        self.assertIn("function appendCleaner", text)
+        self.assertIn("appendCleaner(host);", text)
+        self.assertIn("cta.id = 'clean-prompt';", text)
+        self.assertIn("state.clean = ENGINE.cleanPromptText(state.checkedText);", text)
+        self.assertIn("box.id = 'prompt-cleaner';", text)
+        self.assertIn("badge.id = 'clean-badge';", text)
+        self.assertIn("clean: null", text)
+
+    def test_clean_preview_is_a_readonly_textarea_written_with_value(self):
+        text = page()
+        self.assertIn("preview.id = 'clean-output';", text)
+        self.assertIn("preview.readOnly = true;", text)
+        self.assertIn("preview.value = result.cleaned;", text)
+        self.assertIn("document.createElement('textarea')", text)
+        for sink in DOM_SINKS:
+            self.assertNotIn(sink, text)
+
+    def test_copy_button_uses_the_clipboard_and_confirms(self):
+        text = page()
+        self.assertIn("copy.id = 'copy-clean';", text)
+        self.assertIn("navigator.clipboard.writeText(text)", text)
+        self.assertIn("feedback.id = 'copy-clean-status';", text)
+        self.assertIn("t('cleaner_copied')", text)
+        self.assertIn("t('cleaner_copy_failed')", text)
+
+    def test_cleaner_messages_exist_in_both_languages(self):
+        text = page()
+        keys = (
+            "cleaner_cta",
+            "cleaner_hint",
+            "cleaner_title",
+            "cleaner_summary",
+            "cleaner_badge_ok",
+            "cleaner_badge_review",
+            "cleaner_badge_empty",
+            "cleaner_preview_label",
+            "cleaner_copy",
+            "cleaner_copied",
+            "cleaner_copy_failed",
+            "cleaner_only_note",
+        )
+        for key in keys:
+            self.assertGreaterEqual(text.count(f"{key}:"), 2, f"{key} is missing a language")
+        self.assertIn("🧼 오염 부분 빼고 깨끗한 프롬프트 만들기", text)
+        self.assertIn("🧼 Strip the dirty parts and build a clean prompt", text)
+        self.assertIn("📋 깨끗한 프롬프트 복사", text)
+        self.assertIn("📋 Copy clean prompt", text)
+
+    def test_cleaner_css_is_present(self):
+        text = page()
+        for rule in (".cleaner {", ".cleaner-badge[data-tone=\"ok\"]", ".cleaner-badge[data-tone=\"warn\"]", ".cleaner-preview {"):
+            self.assertIn(rule, text)
 
 
 CSP_META = re.compile(

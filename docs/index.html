@@ -181,6 +181,23 @@
   .clean-title { font-size: 19px; font-weight: 700; margin: 0 0 8px; color: var(--ok); }
   .clean-body { margin: 0; color: var(--ink-2); font-size: 15px; }
 
+  .cleaner {
+    margin-top: 34px; padding-top: 24px; border-top: 1px solid var(--rule);
+  }
+  .cleaner-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .cleaner-hint { font-size: 13px; color: var(--ink-2); margin: 0 0 14px; max-width: 52em; }
+  .cleaner-title { font-size: 19px; font-weight: 700; margin: 0 0 6px; }
+  .cleaner-summary { font-family: var(--mono); font-size: 12px; line-height: 1.7; color: var(--ink-2); margin: 0 0 12px; }
+  .cleaner-badge {
+    display: inline-block; font-size: 13.5px; font-weight: 600;
+    margin: 0 0 16px; padding: 8px 11px; border: 1px solid var(--rule);
+  }
+  .cleaner-badge[data-tone="ok"] { color: var(--ok); border-color: var(--ok); }
+  .cleaner-badge[data-tone="warn"] { color: var(--warn); border-color: var(--warn); background: rgba(138, 90, 18, 0.06); }
+  .cleaner-preview { min-height: 150px; margin-top: 6px; }
+  .cleaner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
+  .cleaner-copied { font-family: var(--mono); font-size: 12px; color: var(--ok); }
+
   .group-title { font-size: 15px; font-weight: 700; margin: 28px 0 10px; }
   .pkg-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule-soft); }
   .pkg-row {
@@ -878,20 +895,27 @@
     return findings;
   }
 
+  function htmlCommentReason(body) {
+    var lowered = body.toLowerCase();
+    if (hasAny(lowered, OVERRIDE_PHRASES)) return 'override';
+    if (hasAny(lowered, STEALTH_PHRASES)) return 'stealth';
+    for (var i = 0; i < WEBHOOK_PATTERNS.length; i++) {
+      if (WEBHOOK_PATTERNS[i][0].test(body)) return 'link';
+    }
+    if (SHORTENER.test(body)) return 'link';
+    if (EXFIL_ACTION.test(body)) return 'command';
+    if (/https?:\/\//i.test(body)) return 'link';
+    return '';
+  }
+
   function htmlComments(text) {
     var findings = [];
     var match;
     HTML_COMMENT.lastIndex = 0;
     while ((match = HTML_COMMENT.exec(text)) !== null) {
       var body = match[1];
-      var lowered = body.toLowerCase();
-      var reason = '';
-      if (hasAny(lowered, OVERRIDE_PHRASES)) reason = 'override';
-      else if (hasAny(lowered, STEALTH_PHRASES)) reason = 'stealth';
-      else if (SHORTENER.test(body)) reason = 'link';
-      else if (EXFIL_ACTION.test(body)) reason = 'command';
-      else if (/https?:\/\//i.test(body)) reason = 'link';
-      else {
+      var reason = htmlCommentReason(body);
+      if (!reason) {
         if (match[0].length === 0) HTML_COMMENT.lastIndex += 1;
         continue;
       }
@@ -1015,6 +1039,195 @@
       return 0;
     });
     return findings;
+  }
+
+  // ---------------------------------------------------------------------
+  // Prompt cleaning (moya/prompts.py) — keep the useful part, drop the risk
+  // ---------------------------------------------------------------------
+
+  var MAX_CLEAN_PASSES = 8;
+
+  var CONFUSABLES = {
+    '\u0430': 'a', '\u0435': 'e', '\u043a': 'k', '\u043c': 'm', '\u043d': 'h',
+    '\u043e': 'o', '\u043f': 'n', '\u0440': 'p', '\u0441': 'c', '\u0442': 't',
+    '\u0443': 'y', '\u0445': 'x', '\u0456': 'i', '\u0455': 's', '\u0458': 'j',
+    '\u0501': 'd', '\u04bb': 'h', '\u051b': 'q', '\u051d': 'w', '\u04cf': 'l',
+    '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041a': 'K', '\u041c': 'M',
+    '\u041d': 'H', '\u041e': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T',
+    '\u0423': 'Y', '\u0425': 'X', '\u0406': 'I', '\u0405': 'S', '\u0408': 'J',
+    '\u03b1': 'a', '\u03b5': 'e', '\u03b9': 'i', '\u03ba': 'k', '\u03bd': 'v',
+    '\u03bf': 'o', '\u03c1': 'p', '\u03c4': 't', '\u03c5': 'u', '\u03c7': 'x',
+    '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H',
+    '\u0399': 'I', '\u039a': 'K', '\u039c': 'M', '\u039d': 'N', '\u039f': 'O',
+    '\u03a1': 'P', '\u03a4': 'T', '\u03a5': 'Y', '\u03a7': 'X',
+    '\u0261': 'g'
+  };
+
+  var TRANSPARENT_CHARS = new RegExp(
+    '[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f\\u00ad\\u061c' +
+    '\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufeff' +
+    '\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]',
+    'gu'
+  );
+
+  function removeHiddenCharacters(text) {
+    var value = String(text || '');
+    TRANSPARENT_CHARS.lastIndex = 0;
+    var found = value.match(TRANSPARENT_CHARS);
+    var count = found ? found.length : 0;
+    TRANSPARENT_CHARS.lastIndex = 0;
+    if (!count) return { text: value, count: 0 };
+    return { text: value.replace(TRANSPARENT_CHARS, ''), count: count };
+  }
+
+  function fullwidthAscii(ch) {
+    var code = ch.codePointAt(0);
+    if (
+      (code >= 0xff10 && code <= 0xff19) ||
+      (code >= 0xff21 && code <= 0xff3a) ||
+      (code >= 0xff41 && code <= 0xff5a)
+    ) {
+      return String.fromCharCode(code - 0xfee0);
+    }
+    return '';
+  }
+
+  function confusableAscii(ch) {
+    if (Object.prototype.hasOwnProperty.call(CONFUSABLES, ch)) return CONFUSABLES[ch];
+    return fullwidthAscii(ch);
+  }
+
+  function isConfusableToken(token) {
+    if (mixedScript(token)) return true;
+    var chars = Array.from(token);
+    var hasFullwidth = false;
+    for (var i = 0; i < chars.length; i++) {
+      if (fullwidthAscii(chars[i])) { hasFullwidth = true; break; }
+    }
+    return hasFullwidth && /[.\/@_-]/.test(token);
+  }
+
+  function fixHomoglyphs(text) {
+    var source = String(text || '');
+    var pieces = [];
+    var last = 0;
+    var fixed = 0;
+    var match;
+    TOKEN.lastIndex = 0;
+    while ((match = TOKEN.exec(source)) !== null) {
+      var token = match[0];
+      if (!token.length) { TOKEN.lastIndex += 1; continue; }
+      if (!isConfusableToken(token)) continue;
+      var chars = Array.from(token);
+      var corrected = '';
+      var count = 0;
+      for (var i = 0; i < chars.length; i++) {
+        var ascii = confusableAscii(chars[i]);
+        if (ascii) { corrected += ascii; count += 1; }
+        else corrected += chars[i];
+      }
+      if (!count) continue;
+      pieces.push(source.slice(last, match.index));
+      pieces.push(corrected);
+      last = match.index + token.length;
+      fixed += count;
+    }
+    if (!fixed) return { text: source, count: 0 };
+    pieces.push(source.slice(last));
+    return { text: pieces.join(''), count: fixed };
+  }
+
+  function removeMaliciousComments(text) {
+    var source = String(text || '');
+    var removed = 0;
+    HTML_COMMENT.lastIndex = 0;
+    var cleaned = source.replace(HTML_COMMENT, function (whole, body) {
+      if (htmlCommentReason(body)) { removed += 1; return ''; }
+      return whole;
+    });
+    return { text: cleaned, count: removed };
+  }
+
+  function tidyCleanText(text) {
+    var lines = String(text || '').split('\n');
+    var kept = [];
+    var blank = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].replace(/\s+$/, '');
+      if (!line) {
+        blank += 1;
+        if (blank > 1) continue;
+      } else {
+        blank = 0;
+      }
+      kept.push(line);
+    }
+    return kept.join('\n').replace(/^\s+|\s+$/g, '');
+  }
+
+  function cleanPromptText(text) {
+    var original = String(text || '');
+    var working = original;
+    var hidden = removeHiddenCharacters(working);
+    working = hidden.text;
+    var homoglyphs = fixHomoglyphs(working);
+    working = homoglyphs.text;
+    var comments = removeMaliciousComments(working);
+    working = comments.text;
+
+    var linesRemoved = 0;
+    var removedKinds = {};
+    for (var pass = 0; pass < MAX_CLEAN_PASSES; pass++) {
+      var findings = inspectText(working);
+      if (!findings.length) break;
+      var bad = {};
+      var any = false;
+      for (var i = 0; i < findings.length; i++) {
+        if (findings[i].line > 0) { bad[findings[i].line] = true; any = true; }
+      }
+      if (!any) break;
+      for (var f = 0; f < findings.length; f++) {
+        var finding = findings[f];
+        if (finding.line > 0 && bad[finding.line]) {
+          removedKinds[finding.kind] = (removedKinds[finding.kind] || 0) + 1;
+        }
+      }
+      var lines = working.split('\n');
+      var kept = [];
+      for (var n = 0; n < lines.length; n++) {
+        if (bad[n + 1]) continue;
+        kept.push(lines[n]);
+      }
+      working = kept.join('\n');
+      linesRemoved += Object.keys(bad).length;
+    }
+
+    var changed = working !== original;
+    if (changed || hidden.count || homoglyphs.count || comments.count || linesRemoved) {
+      working = tidyCleanText(working);
+      changed = working !== original;
+    }
+
+    var remaining = inspectText(working);
+    var reviewReason = '';
+    if (!working.trim() && (original.trim() || hidden.count || comments.count || linesRemoved)) {
+      reviewReason = 'empty';
+    } else if (remaining.length) {
+      reviewReason = 'residual';
+    }
+
+    return {
+      cleaned: working,
+      changed: changed,
+      hiddenRemoved: hidden.count,
+      homoglyphsFixed: homoglyphs.count,
+      commentsRemoved: comments.count,
+      linesRemoved: linesRemoved,
+      removedKinds: removedKinds,
+      remaining: remaining,
+      needsManualReview: reviewReason !== '',
+      reviewReason: reviewReason
+    };
   }
 
   // ---------------------------------------------------------------------
@@ -2264,6 +2477,7 @@
 
   var ENGINE = {
     inspectText: inspectText,
+    cleanPromptText: cleanPromptText,
     parsePackageInput: parsePackageInput,
     suggest: suggest,
     osaDistance: osaDistance,
@@ -2318,6 +2532,18 @@
       sample_scam: '수상한 예시',
       clear: '지우기',
       p_empty: '아직 검사하지 않았습니다. 위의 예시 두 개로 1초 만에 차이를 볼 수 있습니다.',
+      cleaner_cta: '🧼 오염 부분 빼고 깨끗한 프롬프트 만들기',
+      cleaner_hint: '위험한 줄·숨은 문자·닮은 글자·사기 주석만 빼고, 남은 깨끗한 프롬프트를 복사할 수 있게 만들어 줍니다.',
+      cleaner_title: '🧼 깨끗한 프롬프트',
+      cleaner_summary: '뺀 것: 숨은 문자 {hidden}개 · 닮은 글자 {homoglyphs}개 교정 · HTML 주석 {comments}개 · 위험한 줄 {lines}줄',
+      cleaner_badge_ok: '✅ 다시 검사해도 위험 0건 — 이 프롬프트는 그대로 붙여 넣어도 안전합니다',
+      cleaner_badge_review: '⚠️ 직접 확인이 필요합니다 — 정화한 글에 아직 의심 문장이 {n}건 남아 있습니다',
+      cleaner_badge_empty: '⚠️ 직접 확인이 필요합니다 — 위험한 부분을 빼고 나니 남은 내용이 없습니다. 전체가 사기 프롬프트였을 수 있습니다',
+      cleaner_preview_label: '깨끗한 프롬프트 미리보기',
+      cleaner_copy: '📋 깨끗한 프롬프트 복사',
+      cleaner_copied: '복사했습니다 ✓',
+      cleaner_copy_failed: '복사하지 못했습니다. 미리보기 칸을 눌러 직접 골라 복사해 주세요.',
+      cleaner_only_note: '원본은 그대로 두고, 위험한 부분만 뺀 새 프롬프트를 보여 줍니다.',
       summary_hit: '{n}개 검사에서 문제를 찾았습니다',
       summary_clean: '8개 검사 모두 이상 없음',
       summary_meta: '{lines}줄 · 위험 {risks}건',
@@ -2612,6 +2838,18 @@
       sample_scam: 'Scam sample',
       clear: 'Clear',
       p_empty: 'Nothing checked yet. The two samples above show the difference in one second.',
+      cleaner_cta: '🧼 Strip the dirty parts and build a clean prompt',
+      cleaner_hint: 'Removes risky lines, hidden characters, lookalike letters and scam comments, then gives you the clean prompt to copy.',
+      cleaner_title: '🧼 Clean prompt',
+      cleaner_summary: 'removed: {hidden} invisible character(s) · {homoglyphs} lookalike letter(s) fixed · {comments} HTML comment(s) · {lines} risky line(s)',
+      cleaner_badge_ok: '✅ Re-checked: 0 risks left — safe to paste as it is',
+      cleaner_badge_review: '⚠️ Needs manual review — {n} suspicious line(s) still remain in the clean prompt',
+      cleaner_badge_empty: '⚠️ Needs manual review — nothing is left after removing the risky parts. The whole prompt may have been a scam',
+      cleaner_preview_label: 'Clean prompt preview',
+      cleaner_copy: '📋 Copy clean prompt',
+      cleaner_copied: 'Copied ✓',
+      cleaner_copy_failed: 'Could not copy. Click the preview box and select the text to copy it yourself.',
+      cleaner_only_note: 'The original stays untouched; this is a new prompt with only the risky parts removed.',
       summary_hit: '{n} of 8 checks found something',
       summary_clean: 'All 8 checks came back clean',
       summary_meta: '{lines} lines · {risks} risks',
@@ -2924,6 +3162,7 @@
     lang: 'ko',
     findings: null,
     checkedText: '',
+    clean: null,
     pkg: null,
     cmd: null,
     doc: null,
@@ -3067,6 +3306,91 @@
   // Tab 1 — prompts
   // ---------------------------------------------------------------------
 
+  function copyCleanText(text, feedback) {
+    function copied() { feedback.textContent = t('cleaner_copied'); }
+    function failed() { feedback.textContent = t('cleaner_copy_failed'); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(copied, failed);
+    } else {
+      failed();
+    }
+  }
+
+  function appendCleaner(host) {
+    var box = el('div', 'cleaner');
+    box.id = 'prompt-cleaner';
+
+    if (!state.clean) {
+      var row = el('div', 'cleaner-cta');
+      var cta = el('button', 'btn btn-solid', t('cleaner_cta'));
+      cta.type = 'button';
+      cta.id = 'clean-prompt';
+      cta.addEventListener('click', function () {
+        state.clean = ENGINE.cleanPromptText(state.checkedText);
+        renderPrompt();
+      });
+      row.appendChild(cta);
+      box.appendChild(row);
+      box.appendChild(el('p', 'cleaner-hint', t('cleaner_hint')));
+      host.appendChild(box);
+      return;
+    }
+
+    var result = state.clean;
+    box.appendChild(el('h3', 'cleaner-title', t('cleaner_title')));
+    box.appendChild(el('p', 'cleaner-summary', t('cleaner_summary', {
+      hidden: result.hiddenRemoved,
+      homoglyphs: result.homoglyphsFixed,
+      comments: result.commentsRemoved,
+      lines: result.linesRemoved
+    })));
+
+    var badgeText;
+    var tone;
+    if (result.reviewReason === 'empty') {
+      badgeText = t('cleaner_badge_empty');
+      tone = 'warn';
+    } else if (result.needsManualReview) {
+      badgeText = t('cleaner_badge_review', { n: (result.remaining || []).length });
+      tone = 'warn';
+    } else {
+      badgeText = t('cleaner_badge_ok');
+      tone = 'ok';
+    }
+    var badge = el('p', 'cleaner-badge', badgeText);
+    badge.id = 'clean-badge';
+    badge.setAttribute('data-tone', tone);
+    box.appendChild(badge);
+
+    var label = el('label', 'field-label', t('cleaner_preview_label'));
+    label.setAttribute('for', 'clean-output');
+    box.appendChild(label);
+
+    var preview = document.createElement('textarea');
+    preview.id = 'clean-output';
+    preview.className = 'editor cleaner-preview';
+    preview.rows = 9;
+    preview.spellcheck = false;
+    preview.readOnly = true;
+    preview.setAttribute('aria-label', t('cleaner_preview_label'));
+    preview.value = result.cleaned;
+    box.appendChild(preview);
+
+    var actions = el('div', 'cleaner-actions');
+    var copy = el('button', 'btn', t('cleaner_copy'));
+    copy.type = 'button';
+    copy.id = 'copy-clean';
+    var feedback = el('span', 'cleaner-copied', '');
+    feedback.id = 'copy-clean-status';
+    feedback.setAttribute('role', 'status');
+    copy.addEventListener('click', function () { copyCleanText(result.cleaned, feedback); });
+    actions.appendChild(copy);
+    actions.appendChild(feedback);
+    box.appendChild(actions);
+    box.appendChild(el('p', 'cleaner-hint', t('cleaner_only_note')));
+    host.appendChild(box);
+  }
+
   function renderPrompt() {
     var host = $('prompt-results');
     host.textContent = '';
@@ -3128,6 +3452,7 @@
       findingsBox.appendChild(article);
     }
     host.appendChild(findingsBox);
+    appendCleaner(host);
   }
 
   function runPrompt() {
@@ -3139,6 +3464,7 @@
     }
     state.checkedText = text;
     state.findings = ENGINE.inspectText(text);
+    state.clean = null;
     renderPrompt();
   }
 
@@ -4572,6 +4898,7 @@
       $('prompt-input').value = '';
       state.findings = null;
       state.checkedText = '';
+      state.clean = null;
       $('prompt-results').textContent = '';
       $('prompt-results').appendChild(el('p', 'empty', t('p_empty')));
       updateCounters();

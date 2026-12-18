@@ -44,7 +44,15 @@ from .messages import (
     text,
     trap_message,
 )
-from .prompts import RiskFinding, inspect_text, render_prompt, scan_prompts
+from .prompts import (
+    RiskFinding,
+    clean_payload,
+    clean_prompt_text,
+    inspect_text,
+    render_clean,
+    render_prompt,
+    scan_prompts,
+)
 from .registries import RegistryClient, RegistryResult
 from .scanners import (
     Target,
@@ -1450,6 +1458,11 @@ def build_parser() -> argparse.ArgumentParser:
     prompt_parser.add_argument("--text", default=None, metavar="TEXT", help="the prompt text itself, in quotes")
     prompt_parser.add_argument("--lang", default=None, metavar="en|ko", help="language of the report: en or ko")
     prompt_parser.add_argument("--json", action="store_true", help="machine-readable output")
+    prompt_parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="remove the risky parts and print the clean prompt you can paste instead",
+    )
 
     doctor_parser = subparsers.add_parser(
         "doctor",
@@ -1594,33 +1607,36 @@ def _run_prompt(args) -> int:
 
     findings = inspect_text(body, source)
     lines = len(body.splitlines())
+    clean = clean_prompt_text(body, source) if getattr(args, "clean", False) else None
     if args.json:
-        print(
-            json.dumps(
+        payload = {
+            "tool": "moya",
+            "version": __version__,
+            "source": source,
+            "status": "dangerous" if findings else "safe",
+            "lines": lines,
+            "risks": [
                 {
-                    "tool": "moya",
-                    "version": __version__,
-                    "source": source,
-                    "status": "dangerous" if findings else "safe",
-                    "lines": lines,
-                    "risks": [
-                        {
-                            "kind": risk.kind,
-                            "line": risk.line,
-                            "detail": risk.detail,
-                            "snippet": risk.snippet,
-                            "message": risk_message(lang, risk),
-                            "advice": risk_advice(lang, risk),
-                        }
-                        for risk in findings
-                    ],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
+                    "kind": risk.kind,
+                    "line": risk.line,
+                    "detail": risk.detail,
+                    "snippet": risk.snippet,
+                    "message": risk_message(lang, risk),
+                    "advice": risk_advice(lang, risk),
+                }
+                for risk in findings
+            ],
+        }
+        if clean is not None:
+            payload["status"] = "review" if clean.needs_manual_review else "clean"
+            payload["clean"] = clean_payload(clean)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif clean is not None:
+        print(render_clean(clean, findings, source, lines, lang))
     else:
         print(render_prompt(findings, source, lines, lang))
+    if clean is not None:
+        return 1 if clean.needs_manual_review else 0
     return 1 if findings else 0
 
 

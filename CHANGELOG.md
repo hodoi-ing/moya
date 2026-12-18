@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.4.1 — 2026-12-18
+
+The Clean & Copy release. When a prompt someone shared is mostly useful and partly bait, moya can now take out
+only the polluted part and hand back a clean prompt — after scanning the result again. Still zero dependencies,
+still read-only.
+
+### Added
+
+- **`moya prompt --clean [--json] [--lang ko|en]`** — removes the risky parts of a pasted prompt and prints the
+  clean prompt you can paste instead (file, `--text` or stdin with `-`, like the plain check). The cleaner runs
+  in five steps:
+  1. delete invisible characters — zero-width, bidi controls, Unicode tag characters, variation selectors,
+     soft hyphen and terminal control codes;
+  2. correct lookalike letters in mixed-alphabet names to plain ASCII (`pаypal.com` → `paypal.com`, including
+     fullwidth names); ordinary Russian or Greek prose is left untouched;
+  3. remove HTML comment blocks whose hidden text is a scam instruction or a link (benign comments stay);
+  4. remove every line the existing detectors still flag — data exfiltration, webhooks, shortened links,
+     obfuscation, "act silently" wording, instruction override — repeating until the text is stable, then
+     collapse repeated blank lines;
+  5. scan the result again with the same eight detectors.
+  When nothing risky is left the report says `Re-checked the clean prompt: 0 risks remain.`, shows the clean
+  prompt between two lines, and exits `0`. If removing the risky parts leaves nothing (the whole prompt was a
+  scam), or anything suspicious still remains after re-checking, the result sets `needs_manual_review` with a
+  **Needs manual review** warning and exits `1`. `--json` adds a `clean` object (`text`, `changed`,
+  `needs_manual_review`, `review_reason`, `removed.{hidden,homoglyphs,comments,lines,kinds}`, `remaining_risks`)
+  and reports `status` as `clean` or `review`.
+- **Browser checker tab 1 — Clean & Copy** — after any finding, **🧼 오염 부분 빼고 깨끗한 프롬프트 만들기 /
+  Strip the dirty parts and build a clean prompt** opens a clean-prompt panel: a summary of what was removed
+  (invisible characters, corrected lookalike letters, HTML comments, risky lines), a read-only `<textarea>`
+  preview filled with `.value`, a **📋 깨끗한 프롬프트 복사 / Copy clean prompt** button using
+  `navigator.clipboard.writeText` with a copied/failed notice, and the re-check badge — green at 0 remaining
+  risks, a yellow manual-review banner when the result is empty or something still looks wrong. The browser
+  engine (`cleanPromptText`, `CONFUSABLES`, the same re-scan) mirrors `moya/prompts.py`, in Korean and English.
+- **`docs/RELEASE-v0.4.1.md`** — the release body.
+
+### Changed
+
+- `moya --version`, both READMEs and the reports are at `0.4.1`; README examples point at `hodoi-ing/moya@v0.4.1`.
+  Both READMEs document `moya prompt --clean` and the browser Clean & Copy button.
+- `moya/prompts.py` gained `CleanResult`, `clean_prompt_text`, `render_clean`, `clean_payload` and the small
+  cleaning helpers; `moya/cli.py` wires `--clean` into `moya prompt`; new messages in English and Korean.
+- `SECURITY.md` and `docs/SECURITY_AUDIT.md` carry the 0.4.1 counts and audit-log row.
+
+### Tests
+
+- The suite grew from 522 to 556 tests (+34). `tests/test_prompts.py` adds 22 tests for the cleaner: each step,
+  multiline HTML comment removal, blank-line collapsing, re-scan to zero, empty/all-scam results, residual-risk
+  manual review, idempotency, and the CLI `--clean` text/Korean/JSON outputs and exit codes.
+  `tests/test_web.py` adds 8 tests for the browser cleaner: engine functions and exports, confusable parity,
+  remove-then-recheck logic, the button and panel wiring, the read-only textarea filled with `.value` (no DOM
+  sink), the clipboard copy button, KO/EN messages and CSS. `tests/test_security.py` adds 4 tests: clean results
+  re-scan to zero, a fully malicious prompt comes back empty with manual review, multiline comments are removed
+  whole, and terminal escape sequences cannot survive into output.
+- Bandit 1.9.4 over `moya/` at every severity: **0 findings** (17 modules, 8,378 lines). The 7 Low results in
+  `tests/` are unchanged. `moya scan . --check-urls` passes (exit 0).
+
 ## 0.4.0 — 2026-12-18
 
 The checkup release. One command looks at the whole project the way a health check does — four exams, one score,

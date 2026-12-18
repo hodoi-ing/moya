@@ -233,9 +233,27 @@ What this audit does **not** show, said plainly:
   files are matched by name only (`doctorNeedsText` refuses them before any read), and MCP key values are
   masked (`sk-12***`) before they are stored in a result object.
 
+## 0.4.1 addendum — `moya prompt --clean` and browser Clean & Copy
+
+- Shipped package: `moya/*.py` — 17 modules, 8,378 lines (`prompts.py` grew with the cleaner and its messages;
+  `cli.py` wires `--clean`; `messages.py` adds English/Korean strings).
+- Bandit 1.9.4, `bandit -r moya` and `bandit -r moya -ll`: **0 findings** at every severity. No new `# nosec`
+  was needed. Whole repository `bandit -r .`: the same 7 Low in `tests/` (deliberate fake tokens).
+- Tests: 556 (`tests/test_prompts.py` 84 — 22 new for the cleaner; `tests/test_web.py` 57 — 8 new;
+  `tests/test_security.py` 49 — 4 new).
+- The clean result is scanned again with the same eight detectors; if anything remains, or removing the risky
+  parts leaves nothing, `needs_manual_review` is set and `moya prompt --clean` exits `1`. The cleaner also
+  strips terminal control characters (ESC/C0/C1) so hostile text cannot redraw a terminal when the clean prompt
+  is printed. It is pure text processing: no network, no execution.
+- Browser cleaner (`cleanPromptText`) mirrors `moya/prompts.py` inside the same engine block. The panel is built
+  with `createElement`/`textContent` only; the preview is a read-only `<textarea>` filled through `.value`,
+  clipboard uses `navigator.clipboard.writeText`, and there is no new host, no second `fetch(` call and no DOM
+  sink. The CSP, DOM-sink, HTML-comment and invisible-character tests still pass.
+
 ## Audit log
 
 | Date | Version | Tool | Result |
 | --- | --- | --- | --- |
+| 2026-12-18 | 0.4.1 | Bandit 1.9.4 / CPython 3.12.16 | 0 findings in `moya/` (17 modules, 8,378 lines); 7 Low in `tests/` unchanged; Clean & Copy re-scans to zero and flags needs_manual_review |
 | 2026-12-18 | 0.4.0 | Bandit 1.9.4 / CPython 3.12.16 | 0 findings in `moya/` (17 modules, 8,053 lines); 7 Low in `tests/` unchanged; doctor masks secrets and never reads secret-file bodies |
 | 2026-12-18 | 0.3.1 | Bandit 1.9.4 / CPython 3.12.16 | 0 findings; 3 annotated (B404, B603, B104); 7 Low in test fixtures; CSP added to the browser page |

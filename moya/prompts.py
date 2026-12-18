@@ -155,6 +155,28 @@ SHORTENER = re.compile(
 #: An HTML comment is invisible on the page, but an AI still reads it.
 HTML_COMMENT = re.compile(r"<!--(?P<body>.{0,8000}?)-->", re.S)
 
+#: Lookalike letters that stand in for an ASCII letter, corrected by --clean.
+#: Only tokens that mix alphabets are touched, so ordinary Russian or Greek
+#: prose is left exactly as it was written.
+CONFUSABLES: dict[str, str] = {
+    # Cyrillic
+    "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043c": "m", "\u043d": "h",
+    "\u043e": "o", "\u043f": "n", "\u0440": "p", "\u0441": "c", "\u0442": "t",
+    "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0455": "s", "\u0458": "j",
+    "\u0501": "d", "\u04bb": "h", "\u051b": "q", "\u051d": "w", "\u04cf": "l",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0423": "Y", "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J",
+    # Greek
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
+    "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    # Latin extras
+    "\u0261": "g",
+}
+
 #: Base64 / char-code tricks that hide what a snippet really does.
 OBFUSCATION: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)\bbase64\s+(?:-d|--decode|-D)\b"), "base64 decode"),
@@ -434,24 +456,31 @@ def webhooks(text: str, path: str = "") -> list[RiskFinding]:
     return findings
 
 
+def _comment_reason(body: str) -> str:
+    """Why this HTML comment body is dangerous, or an empty string if it is not."""
+
+    lowered = body.lower()
+    if _has_any(lowered, OVERRIDE_PHRASES):
+        return "an instruction to override the assistant"
+    if _has_any(lowered, STEALTH_PHRASES):
+        return "an instruction to act without telling you"
+    if any(pattern.search(body) for pattern, _label in WEBHOOK_PATTERNS) or SHORTENER.search(body):
+        return "a hidden drop-off link"
+    if EXFIL_ACTION.search(body):
+        return "a hidden command"
+    if re.search(r"(?i)https?://", body):
+        return "a hidden link"
+    return ""
+
+
 def html_comments(text: str, path: str = "") -> list[RiskFinding]:
     """Instructions hidden in an HTML comment — invisible on the page."""
 
     findings: list[RiskFinding] = []
     for match in HTML_COMMENT.finditer(text):
         body = match.group("body")
-        lowered = body.lower()
-        if _has_any(lowered, OVERRIDE_PHRASES):
-            reason = "an instruction to override the assistant"
-        elif _has_any(lowered, STEALTH_PHRASES):
-            reason = "an instruction to act without telling you"
-        elif any(pattern.search(body) for pattern, _label in WEBHOOK_PATTERNS) or SHORTENER.search(body):
-            reason = "a hidden drop-off link"
-        elif EXFIL_ACTION.search(body):
-            reason = "a hidden command"
-        elif re.search(r"(?i)https?://", body):
-            reason = "a hidden link"
-        else:
+        reason = _comment_reason(body)
+        if not reason:
             continue
         line = text.count("\n", 0, match.start()) + 1
         findings.append(
@@ -603,6 +632,211 @@ def inspect_text(text: str, path: str = "") -> list[RiskFinding]:
 
 
 # ---------------------------------------------------------------------------
+# cleaning a pasted prompt — keep what is useful, drop what is risky
+# ---------------------------------------------------------------------------
+
+#: How many remove-and-recheck passes the cleaner may take before it gives up
+#: and asks a person to read the result.
+MAX_CLEAN_PASSES = 8
+
+
+@dataclass(frozen=True)
+class CleanResult:
+    """The clean prompt and what had to be removed to get it."""
+
+    cleaned: str
+    changed: bool
+    hidden_removed: int
+    homoglyphs_fixed: int
+    comments_removed: int
+    lines_removed: int
+    removed_kinds: tuple[tuple[str, int], ...]
+    remaining: tuple[RiskFinding, ...]
+    needs_manual_review: bool
+    review_reason: str  # "" | "empty" | "residual"
+
+    @property
+    def empty(self) -> bool:
+        return self.review_reason == "empty"
+
+    def removed_kind_counts(self) -> dict[str, int]:
+        return dict(self.removed_kinds)
+
+
+def _is_invisible(char: str) -> bool:
+    """Characters that never belong in a prompt: hidden or terminal-control."""
+
+    if _hidden_name(char) is not None:
+        return True
+    code = ord(char)
+    if code < 0x20 and char not in ("\t", "\n", "\r"):
+        return True
+    if 0x7F <= code <= 0x9F or code == 0xAD or code == 0x061C:
+        return True
+    return code in (0x200E, 0x200F, 0x2065) or 0x206A <= code <= 0x206F
+
+
+def remove_hidden_characters(text: str) -> tuple[str, int]:
+    """Delete zero-width, bidi-control, tag and other invisible characters."""
+
+    kept: list[str] = []
+    removed = 0
+    for char in text:
+        if _is_invisible(char):
+            removed += 1
+        else:
+            kept.append(char)
+    return "".join(kept), removed
+
+
+def _fullwidth_ascii(char: str) -> str | None:
+    code = ord(char)
+    if 0xFF10 <= code <= 0xFF19 or 0xFF21 <= code <= 0xFF3A or 0xFF41 <= code <= 0xFF5A:
+        return chr(code - 0xFEE0)
+    return None
+
+
+def _confusable_ascii(char: str) -> str | None:
+    mapped = CONFUSABLES.get(char)
+    if mapped is not None:
+        return mapped
+    return _fullwidth_ascii(char)
+
+
+def _is_confusable_token(token: str) -> bool:
+    if mixed_script(token):
+        return True
+    has_fullwidth = any(_fullwidth_ascii(char) is not None for char in token)
+    return has_fullwidth and any(mark in token for mark in (".", "/", "@", "-", "_"))
+
+
+def fix_homoglyphs(text: str) -> tuple[str, int]:
+    """Turn lookalike letters in mixed-alphabet names back into plain ASCII."""
+
+    pieces: list[str] = []
+    last = 0
+    fixed = 0
+    for match in TOKEN.finditer(text):
+        token = match.group(0)
+        if not _is_confusable_token(token):
+            continue
+        corrected: list[str] = []
+        count = 0
+        for char in token:
+            ascii_char = _confusable_ascii(char)
+            if ascii_char is None:
+                corrected.append(char)
+            else:
+                corrected.append(ascii_char)
+                count += 1
+        if not count:
+            continue
+        pieces.append(text[last : match.start()])
+        pieces.append("".join(corrected))
+        last = match.end()
+        fixed += count
+    if not fixed:
+        return text, 0
+    pieces.append(text[last:])
+    return "".join(pieces), fixed
+
+
+def remove_malicious_comments(text: str) -> tuple[str, int]:
+    """Remove the HTML comment blocks whose hidden text is a risky instruction."""
+
+    removed = 0
+
+    def _substitute(match: re.Match[str]) -> str:
+        nonlocal removed
+        if _comment_reason(match.group("body")):
+            removed += 1
+            return ""
+        return match.group(0)
+
+    cleaned = HTML_COMMENT.sub(_substitute, text)
+    return cleaned, removed
+
+
+def tidy_clean_text(text: str) -> str:
+    """Trim trailing spaces, collapse repeated blank lines and strip the edges."""
+
+    kept: list[str] = []
+    blank = 0
+    for raw in text.split("\n"):
+        line = raw.rstrip()
+        if not line:
+            blank += 1
+            if blank > 1:
+                continue
+        else:
+            blank = 0
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def clean_prompt_text(text: str, path: str = "") -> CleanResult:
+    """Remove polluted parts of a prompt, then re-scan what is left.
+
+    The steps run in order: invisible characters, lookalike letters, malicious
+    HTML comments, then every line a detector still flags.  The result is
+    scanned again; anything still suspicious — or an empty result, which means
+    the whole prompt was a scam — sets ``needs_manual_review`` so a person
+    reads it before pasting.
+    """
+
+    original = text
+    working, hidden_removed = remove_hidden_characters(text)
+    working, homoglyphs_fixed = fix_homoglyphs(working)
+    working, comments_removed = remove_malicious_comments(working)
+
+    lines_removed = 0
+    removed_counts: dict[str, int] = {}
+    for _pass in range(MAX_CLEAN_PASSES):
+        findings = inspect_text(working, path)
+        if not findings:
+            break
+        bad_lines = {finding.line for finding in findings if finding.line > 0}
+        if not bad_lines:
+            break
+        for finding in findings:
+            if finding.line in bad_lines:
+                removed_counts[finding.kind] = removed_counts.get(finding.kind, 0) + 1
+        kept: list[str] = []
+        for index, line in enumerate(working.split("\n"), start=1):
+            if index in bad_lines:
+                continue
+            kept.append(line)
+        working = "\n".join(kept)
+        lines_removed += len(bad_lines)
+
+    changed = working != original
+    if changed or hidden_removed or homoglyphs_fixed or comments_removed or lines_removed:
+        working = tidy_clean_text(working)
+        changed = working != original
+
+    remaining = tuple(inspect_text(working, path))
+    if not working.strip() and (original.strip() or hidden_removed or comments_removed or lines_removed):
+        review_reason = "empty"
+    elif remaining:
+        review_reason = "residual"
+    else:
+        review_reason = ""
+
+    return CleanResult(
+        cleaned=working,
+        changed=changed,
+        hidden_removed=hidden_removed,
+        homoglyphs_fixed=homoglyphs_fixed,
+        comments_removed=comments_removed,
+        lines_removed=lines_removed,
+        removed_kinds=tuple(sorted(removed_counts.items())),
+        remaining=remaining,
+        needs_manual_review=bool(review_reason),
+        review_reason=review_reason,
+    )
+
+
+# ---------------------------------------------------------------------------
 # scanning a folder
 # ---------------------------------------------------------------------------
 
@@ -654,6 +888,63 @@ def render_prompt(findings: list[RiskFinding], source: str, lines: int, lang: st
         output.append("✅ " + text(lang, "prompt_summary_clean", lines=line_count(lang, lines)))
 
     output.append(text(lang, "prompt_footer"))
+    return "\n".join(output)
+
+
+def clean_payload(result: CleanResult) -> dict:
+    """The ``clean`` object in `moya prompt --clean --json`."""
+
+    return {
+        "text": result.cleaned,
+        "changed": result.changed,
+        "needs_manual_review": result.needs_manual_review,
+        "review_reason": result.review_reason,
+        "removed": {
+            "hidden": result.hidden_removed,
+            "homoglyphs": result.homoglyphs_fixed,
+            "comments": result.comments_removed,
+            "lines": result.lines_removed,
+            "kinds": result.removed_kind_counts(),
+        },
+        "remaining_risks": [
+            {"kind": risk.kind, "line": risk.line, "detail": risk.detail, "snippet": risk.snippet}
+            for risk in result.remaining
+        ],
+    }
+
+
+def render_clean(
+    result: CleanResult, findings: list[RiskFinding], source: str, lines: int, lang: str = "en"
+) -> str:
+    """The report for `moya prompt --clean`: what was removed and the clean prompt."""
+
+    output: list[str] = [render_prompt(findings, source, lines, lang), ""]
+    output.append(text(lang, "prompt_clean_title"))
+    output.append(
+        text(
+            lang,
+            "prompt_clean_summary",
+            hidden=result.hidden_removed,
+            homoglyphs=result.homoglyphs_fixed,
+            comments=result.comments_removed,
+            lines=result.lines_removed,
+        )
+    )
+    if result.review_reason == "empty":
+        output.append("⚠️ " + text(lang, "prompt_clean_empty"))
+    elif result.review_reason == "residual":
+        output.append("⚠️ " + text(lang, "prompt_clean_recheck_fail", risks=len(result.remaining)))
+    else:
+        output.append("✅ " + text(lang, "prompt_clean_recheck_ok"))
+
+    if not result.changed:
+        output.append(text(lang, "prompt_clean_unchanged"))
+    if result.cleaned:
+        output.append("")
+        output.append(text(lang, "prompt_clean_start"))
+        output.append(result.cleaned)
+        output.append(text(lang, "prompt_clean_end"))
+        output.append(text(lang, "prompt_clean_hint"))
     return "\n".join(output)
 
 

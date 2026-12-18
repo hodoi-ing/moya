@@ -59,7 +59,7 @@ believing the sentence.
 | Claim | Evidence |
 | --- | --- |
 | **0 runtime dependencies** — nothing to audit but the standard library, and no update can change behaviour | `dependencies = []` in [pyproject.toml](pyproject.toml) |
-| **No dynamic execution** — no `eval`, `exec`, `pickle` or `shell=True`; a scanned repository is parsed, never run | [tests/test_security.py](tests/test_security.py) (45 tests) |
+| **No dynamic execution** — no `eval`, `exec`, `pickle` or `shell=True`; a scanned repository is parsed, never run | [tests/test_security.py](tests/test_security.py) (49 tests) |
 | **The one program moya starts** is pip or npm, as an argument list: every package name is validated first (no `-`, no shell character, no path, no version specifier) | `moya/install.py`, `tests/test_security.py::InstallerTests` |
 | **Untrusted links cannot reach your intranet** — only `http(s)`, only public addresses, redirects re-checked, token scrubbed from every error | `moya/registries.py`, `tests/test_security.py` |
 | **The browser page loads nothing foreign and calls nobody but the three registries** — one static file, zero DOM sinks, and a `Content-Security-Policy` that makes the browser refuse the rest | `Content-Security-Policy` in [docs/index.html](docs/index.html) + 10 CSP tests in [tests/test_web.py](tests/test_web.py) |
@@ -79,7 +79,8 @@ browser. This works the same whether you write code yourself or let an AI write 
 
 **Try it in your browser — no install:** open the **[moya web checker](https://hodoi-ing.github.io/moya/)**.
 Four tabs, nothing to set up. Paste a prompt to see whether it carries invisible characters, a send-away
-command or a replaced instruction; paste `package.json`, `requirements.txt` or a list of names to see
+command or a replaced instruction — and when it does, press **🧼 Strip the dirty parts and build a clean prompt**
+to get a clean copy with a **📋 Copy clean prompt** button; paste `package.json`, `requirements.txt` or a list of names to see
 which ones actually exist and which look like traps; paste a command an AI gave you to read it before it
 runs; or pick a project folder in **04 Project checkup** and get the same four-exam `moya doctor` health
 report without sending the folder anywhere. Prompts and commands never leave the tab, and the package tab
@@ -109,7 +110,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: hodoi-ing/moya@v0.4.0
+      - uses: hodoi-ing/moya@v0.4.1
 ```
 
 **5.** Click **Commit changes…**, then **Commit changes** again.
@@ -167,7 +168,7 @@ Real output from a small project where an AI invented names in a package file, a
 workflow:
 
 ```text
-moya v0.4.0 · 모야 — is everything in this repo real?
+moya v0.4.1 · 모야 — is everything in this repo real?
 checking . · 6 files
 
 ❌ Not found — most likely invented by an AI. Do not install it.
@@ -231,7 +232,7 @@ moya --format github  # ::error file=package.json,line=6::… annotations on the
 | `moya` / `moya scan [path]` | check a folder (default: the one you are in) |
 | `moya check [path]` | exactly the same check — the spelling AI agents are told to run |
 | `moya init [--target codex\|claude\|cursor\|all]` | write a short instruction block into `AGENTS.md` / `CLAUDE.md` / `.cursorrules` |
-| `moya prompt [file \| --text "…" \| -]` | check a copied prompt before you paste it into an AI |
+| `moya prompt [file \| --text "…" \| -] [--clean] [--json] [--lang ko\|en]` | check a copied prompt before you paste it into an AI; `--clean` removes only the risky parts and prints the clean prompt instead |
 | `moya cmd "<command>" \| -` | read a command an AI gave you before you run it, and check every name inside it |
 | `moya install NAME… [--ecosystem pypi\|npm] [--force] [--dry-run]` | check the names first, then install them with pip or npm |
 | `moya doctor [path] [--json] [--lang ko\|en] [--offline]` | whole-project checkup: AI rule files, MCP configs, packages and secret files, with a health score and grade |
@@ -369,7 +370,7 @@ cat prompt.md | moya prompt -   # or through a pipe
 ```
 
 ```text
-moya v0.4.0 · moya prompt — is this text safe to paste into an AI?
+moya v0.4.1 · moya prompt — is this text safe to paste into an AI?
 checking the text you gave me · 12 lines
 
 ❌ Dangerous pattern found — do not paste this.
@@ -399,6 +400,35 @@ line is never a silent warning: `moya scan` and `moya prompt` both exit `1`.
 
 > The text of a risky prompt is never echoed raw — control characters are stripped first, so a hostile prompt
 > cannot redraw your terminal.
+
+### Clean & Copy: keep the useful part, drop the polluted part
+
+You liked the prompt someone shared, but part of it is bait. `--clean` removes only what moya flags and hands
+back the rest:
+
+```bash
+moya prompt --clean copied-prompt.txt           # report + clean prompt
+moya prompt --clean --lang ko --text "…"        # Korean report
+moya prompt --clean --json < prompt.txt         # {"clean": {"text": "…", …}}
+```
+
+What it takes out, in order:
+
+1. invisible characters — zero-width, bidi controls, Unicode tags and terminal control codes;
+2. lookalike letters in mixed-alphabet names — `pаypal.com` becomes `paypal.com`;
+3. HTML comment blocks that hide a scam instruction or a link (a benign comment is left alone);
+4. every line a detector still flags — data exfiltration, webhooks, shortened links, obfuscation,
+   "act silently", instruction override — then repeated blank lines are collapsed.
+
+The result is scanned again. When nothing risky is left you get `✅ Re-checked the clean prompt: 0 risks remain.`,
+the text between the lines is what you paste into your AI, and the exit code is `0`. If removing the risky
+parts leaves nothing (the whole thing was a scam), or anything suspicious still remains, the report says
+**Needs manual review** instead and exits `1`.
+
+The browser checker does the same in tab 1: after any finding, **🧼 Strip the dirty parts and build a clean
+prompt** opens a read-only preview with a summary of what was removed (`invisible characters · lookalike
+letters · HTML comments · risky lines`), a **📋 Copy clean prompt** button, and the re-check badge — green when
+0 risks remain, a yellow **Needs manual review** warning when the result is empty or something still looks wrong.
 
 ---
 
@@ -522,7 +552,7 @@ The report ends in a health score (0–100) and a grade — `HEALTHY`, `WARN` or
 `[WARN]` / `[FAIL]` for each exam and one plain-language prescription per issue:
 
 ```text
-moya v0.4.0 · 🩺 moya doctor — whole-project health check
+moya v0.4.1 · 🩺 moya doctor — whole-project health check
 checking . · 12 files · online — registry checks use the local cache
 
 Health score 75/100 · grade CRITICAL
@@ -554,7 +584,7 @@ moya adds one short block between `<!-- moya:begin -->` and `<!-- moya:end -->`,
 twice changes nothing, and a file that already has rules of its own keeps every word:
 
 ```text
-moya v0.4.0 · moya init — teach your AI assistant to check names
+moya v0.4.1 · moya init — teach your AI assistant to check names
 target: all
 
   ✅ created AGENTS.md
@@ -602,7 +632,7 @@ waiting for you to run anything.
 ## The GitHub Action, in full
 
 ```yaml
-- uses: hodoi-ing/moya@v0.4.0
+- uses: hodoi-ing/moya@v0.4.1
   with:
     path: "."              # folder to check
     lang: "ko"             # en (default) or ko
@@ -749,7 +779,7 @@ tell me instead.
 ```bash
 git clone https://github.com/hodoi-ing/moya
 cd moya
-python -m unittest discover -s tests -v    # 475 tests, no network needed
+python -m unittest discover -s tests -v    # 556 tests, no network needed
 python -m moya scan . --check-urls        # self-check
 bandit -r moya -ll                        # 0 findings; see docs/SECURITY_AUDIT.md
 ```
@@ -804,7 +834,7 @@ AI가 코드를 써 주면 그럴듯해 보이지만, 없는 패키지 이름·�
          contents: read
        steps:
          - uses: actions/checkout@v4
-         - uses: hodoi-ing/moya@v0.4.0
+         - uses: hodoi-ing/moya@v0.4.1
    ```
 
 5. **Actions** 탭에서 **moya**를 엽니다. ✅면 안전, ❌면 **Summary** 화면의 표나 로그에 파일·줄 번호와 함께
