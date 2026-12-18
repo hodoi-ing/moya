@@ -1,4 +1,6 @@
-![moya banner](docs/moya-banner.png)
+<p align="center">
+  <img src="docs/moya-banner.png" alt="moya — STOP AI TRAP PACKAGES" width="100%">
+</p>
 
 <div align="center">
 
@@ -14,6 +16,7 @@
 [![Bandit](https://img.shields.io/badge/bandit-0%20findings-brightgreen)](docs/SECURITY_AUDIT.md)
 [![Security policy](https://img.shields.io/badge/security-policy-0e162b)](SECURITY.md)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![Press kit](https://img.shields.io/badge/press%20kit-posters%20%26%20copy-black)](docs/PROMO.md)
 
 </div>
 

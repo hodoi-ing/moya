@@ -1,4 +1,6 @@
-![moya 배너](docs/moya-banner.png)
+<p align="center">
+  <img src="docs/moya-banner.png" alt="moya — STOP AI TRAP PACKAGES" width="100%">
+</p>
 
 # 모야 moya — 한국어 안내
 
@@ -13,6 +15,10 @@ moya는 프로젝트에 적힌 이름을 하나씩 실제 저장소에 물어보
 - 계정도, API 키도, 결제도 필요 없습니다.
 - 설치 파일이 없습니다. 파이썬 3.11 이상의 기본 기능만 씁니다.
 - 표준 라이브러리·내가 만든 파일·`localhost` 같은 예시 주소는 처음부터 제외합니다.
+
+<p align="center">
+  <a href="docs/PROMO.md"><img src="https://img.shields.io/badge/press%20kit-posters%20%26%20copy-black" alt="Press kit"></a>
+</p>
 
 ---
 
