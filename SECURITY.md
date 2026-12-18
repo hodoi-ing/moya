@@ -31,8 +31,9 @@ Only the latest patch of the current line receives security fixes.
 > **https://github.com/hodoi-ing/moya/security/advisories/new**
 > (also reachable from the repository's **Security** tab → **Report a vulnerability**)
 
-If the form is unavailable, open a normal issue that says only *"security report — please contact me"* with no
-details, and the maintainer will start a private channel from there.
+If the form is not available (the button appears once the repository has private reporting switched on), open a
+normal issue that says only *"security report — please contact me"* with no details, and the maintainer will start
+a private channel from there.
 
 Please include:
 
